@@ -143,8 +143,7 @@ export default function AutomatedImportSettings() {
       {!status.connected && managed && (
         <p style={{ fontSize: 13 }}>
           The server has no SimpleFIN connection yet. It reads the connection from the box's secrets vault (not from
-          this page), so there is no setup token to paste here. Once the vault provides it, this page shows it within a
-          minute.
+          this page), so there is no setup token to paste here. Once the vault provides it, reload this page.
         </p>
       )}
 
