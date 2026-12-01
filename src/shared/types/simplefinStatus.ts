@@ -33,6 +33,9 @@ export interface SimplefinStatus {
   connected: boolean;
   // False when this computer can't encrypt the saved access (connecting is then refused).
   secureStorageAvailable: boolean;
+  // True on a Sweeper server: the connection comes from the box's secrets vault, so the page can't connect or
+  // disconnect (it can still choose accounts and sync). False in the desktop app's Local mode.
+  credentialManagedByServer?: boolean;
   accounts: SimplefinAccountInfo[];
   selectedAccountIds: string[];
   // The account whose available balance is reconciled against after each import (not imported).

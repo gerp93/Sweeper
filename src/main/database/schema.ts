@@ -2,14 +2,45 @@ import initSqlJs, { Database } from 'sql.js';
 import * as path from 'path';
 import * as fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
-import { getEffectiveDbPath } from '../dbLocation';
 
 let dbInstance: Database | null = null;
 let currentDbPath: string | null = null;
 
+// The database layer must not import Electron, so the headless server (src/server) can use it too.
+// The desktop app tells it where the default file is (main.ts); the server always passes a path.
+let defaultDbPath: (() => string) | null = null;
+export function setDefaultDbPathResolver(resolver: () => string): void {
+  defaultDbPath = resolver;
+}
+
+function resolveDefault(): string {
+  const resolved = defaultDbPath?.();
+  if (!resolved) throw new Error('No database path: pass one, or set a default with setDefaultDbPathResolver().');
+  return resolved;
+}
+
+function resolveDbPath(dbPath?: string): string {
+  return dbPath ?? currentDbPath ?? resolveDefault();
+}
+
+// The server turns this on: the file is replaced by a rename instead of being overwritten in place, so
+// whoever reads it (the backup command) always sees one complete save, never a half-written one. The
+// desktop app keeps its plain overwrite, exactly as before.
+let atomicSave = false;
+export function setAtomicSave(on: boolean): void {
+  atomicSave = on;
+}
+
+// sql.js loads its WebAssembly from next to its own script. The server is one bundled file with no such
+// folder beside it, so it hands the wasm over here (src/server/sqlWasm.ts). Unset: sql.js finds it itself.
+let wasmBinary: Uint8Array | null = null;
+export function setSqlWasm(bytes: Uint8Array | null): void {
+  wasmBinary = bytes;
+}
+
 export async function initDatabase(dbPath?: string): Promise<Database> {
-  const SQL = await initSqlJs();
-  dbPath = dbPath ?? getEffectiveDbPath();
+  const SQL = await initSqlJs(wasmBinary ? ({ wasmBinary } as never) : undefined);
+  dbPath = dbPath ?? resolveDefault();
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
   let db: Database;
@@ -532,11 +563,15 @@ export async function initDatabase(dbPath?: string): Promise<Database> {
 }
 
 export function saveDatabase(db: Database, dbPath?: string): void {
-  if (!dbPath) {
-    dbPath = currentDbPath ?? getEffectiveDbPath();
-  }
+  dbPath = resolveDbPath(dbPath);
   const data = db.export();
-  fs.writeFileSync(dbPath, Buffer.from(data));
+  if (!atomicSave) {
+    fs.writeFileSync(dbPath, Buffer.from(data));
+    return;
+  }
+  const tmp = `${dbPath}.tmp`;
+  fs.writeFileSync(tmp, Buffer.from(data), { mode: 0o600 });
+  fs.renameSync(tmp, dbPath);
 }
 
 export function getDatabase(): Database | null {

@@ -22,14 +22,7 @@ import {
   sanitizeRemoteText,
 } from '../../shared/simplefin';
 import { claimSetupToken, fetchTransactions, listAccounts } from './client';
-import {
-  deleteConnection,
-  getAccessUrl,
-  getConnection,
-  isSecureStorageAvailable,
-  saveNewConnection,
-  updateConnection,
-} from './store';
+import { SimplefinStore } from './store';
 
 // A launch sync is skipped if one ran this recently: SimpleFIN allows about 24 requests a day,
 // and reopening the app several times an hour must not use them up. "Sync now" always runs.
@@ -83,13 +76,18 @@ export class SimplefinSyncService {
   private running: Promise<SimplefinSyncResult> | null = null;
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(private s: SyncServices, private onFinished: (result: SimplefinSyncResult) => void) {}
+  constructor(
+    private s: SyncServices,
+    private store: SimplefinStore,
+    private onFinished: (result: SimplefinSyncResult) => void
+  ) {}
 
   getStatus(): SimplefinStatus {
-    const conn = getConnection();
+    const conn = this.store.getConnection();
     return {
       connected: !!conn,
-      secureStorageAvailable: isSecureStorageAvailable(),
+      secureStorageAvailable: this.store.isSecureStorageAvailable(),
+      credentialManagedByServer: this.store.managedExternally,
       accounts: conn?.accounts ?? [],
       selectedAccountIds: conn?.selectedAccountIds ?? [],
       reconcileAccountId: conn?.reconcileAccountId ?? null,
@@ -103,7 +101,12 @@ export class SimplefinSyncService {
   }
 
   async connect(setupToken: string): Promise<SimplefinStatus> {
-    if (!isSecureStorageAvailable()) {
+    if (this.store.managedExternally) {
+      throw new Error(
+        "This Sweeper server takes its SimpleFIN connection from the box's secrets vault, so a setup token can't be used here. The token was not used."
+      );
+    }
+    if (!this.store.isSecureStorageAvailable()) {
       throw new Error(
         "This computer has no secure place to keep the SimpleFIN connection, so Sweeper won't save it. The setup token was not used."
       );
@@ -111,11 +114,11 @@ export class SimplefinSyncService {
     // Claiming spends the token, so nothing that can fail for a local reason happens after it
     // without the access being saved first.
     const accessUrl = await claimSetupToken(setupToken);
-    saveNewConnection(accessUrl, []);
+    this.store.saveNewConnection(accessUrl, []);
     try {
       const set = await listAccounts(accessUrl);
       const accounts = accountInfos([set]);
-      updateConnection({
+      this.store.updateConnection({
         accounts,
         selectedAccountIds: accounts.length === 1 ? [accounts[0].id] : [],
       });
@@ -126,25 +129,25 @@ export class SimplefinSyncService {
   }
 
   setSelectedAccounts(ids: string[]): SimplefinStatus {
-    const conn = getConnection();
+    const conn = this.store.getConnection();
     if (conn) {
       const known = new Set(conn.accounts.map((a) => a.id));
-      updateConnection({ selectedAccountIds: ids.filter((id) => known.has(id)) });
+      this.store.updateConnection({ selectedAccountIds: ids.filter((id) => known.has(id)) });
     }
     return this.getStatus();
   }
 
   setReconcileAccount(id: string | null): SimplefinStatus {
-    const conn = getConnection();
+    const conn = this.store.getConnection();
     if (conn) {
       const known = id !== null && conn.accounts.some((a) => a.id === id);
-      updateConnection({ reconcileAccountId: known ? id : null });
+      this.store.updateConnection({ reconcileAccountId: known ? id : null });
     }
     return this.getStatus();
   }
 
   private nextSyncAt(): string | null {
-    const conn = getConnection();
+    const conn = this.store.getConnection();
     if (!conn || conn.selectedAccountIds.length === 0) return null;
     const next = nextScheduledSyncMs({
       nowMs: Date.now(),
@@ -155,13 +158,16 @@ export class SimplefinSyncService {
   }
 
   disconnect(): SimplefinStatus {
-    deleteConnection();
+    if (this.store.managedExternally) {
+      throw new Error('This server takes its SimpleFIN connection from the secrets vault. Remove it there; nothing was changed here.');
+    }
+    this.store.deleteConnection();
     return this.getStatus();
   }
 
   // Called once the window has loaded. Never throws: a failed sync is a notice, not a crash.
   async syncOnLaunch(): Promise<void> {
-    const conn = getConnection();
+    const conn = this.store.getConnection();
     if (!conn) return;
     if (conn.lastAttemptAt && Date.now() - Date.parse(conn.lastAttemptAt) < AUTO_SYNC_MIN_GAP_MS) return;
     await this.sync();
@@ -181,7 +187,7 @@ export class SimplefinSyncService {
   }
 
   private async syncIfDue(): Promise<void> {
-    const conn = getConnection();
+    const conn = this.store.getConnection();
     if (!conn || conn.selectedAccountIds.length === 0 || this.running) return;
     if (!isScheduledSyncDue({ nowMs: Date.now(), lastAttemptAt: conn.lastAttemptAt, lastSuccessAt: conn.lastSuccessAt })) {
       return;
@@ -194,8 +200,8 @@ export class SimplefinSyncService {
     this.running = this.runSync()
       .catch((err) => failure([safeMessage(err)]))
       .then((result) => {
-        if (getConnection()) {
-          updateConnection({
+        if (this.store.getConnection()) {
+          this.store.updateConnection({
             lastResult: result,
             ...(result.ok ? { lastSuccessAt: result.finishedAt } : {}),
           });
@@ -261,13 +267,17 @@ export class SimplefinSyncService {
   }
 
   private async runSync(): Promise<SimplefinSyncResult> {
-    const conn = getConnection();
+    const conn = this.store.getConnection();
     if (!conn) return failure(['Automated import is not connected.']);
-    updateConnection({ lastAttemptAt: new Date().toISOString() });
+    this.store.updateConnection({ lastAttemptAt: new Date().toISOString() });
 
-    const accessUrl = getAccessUrl();
+    const accessUrl = this.store.getAccessUrl();
     if (!accessUrl) {
-      return failure(["The saved SimpleFIN connection can't be read on this computer. Disconnect and connect again."]);
+      return failure([
+        this.store.managedExternally
+          ? "The SimpleFIN connection from the secrets vault can't be read by this server right now."
+          : "The saved SimpleFIN connection can't be read on this computer. Disconnect and connect again.",
+      ]);
     }
 
     let selected = conn.selectedAccountIds;
@@ -276,7 +286,7 @@ export class SimplefinSyncService {
       // Connect could not list accounts; try again now.
       accounts = accountInfos([await listAccounts(accessUrl)]);
       if (accounts.length === 1) selected = [accounts[0].id];
-      updateConnection({ accounts, selectedAccountIds: selected });
+      this.store.updateConnection({ accounts, selectedAccountIds: selected });
     }
     if (selected.length === 0) {
       return failure(['Choose which account to import in Settings, Automated Import.']);
@@ -309,7 +319,7 @@ export class SimplefinSyncService {
     if (fresh.length > 0) {
       const merged = new Map(accounts.map((a) => [a.id, a]));
       for (const a of fresh) merged.set(a.id, a);
-      updateConnection({ accounts: [...merged.values()] });
+      this.store.updateConnection({ accounts: [...merged.values()] });
     }
 
     const seenRes = this.s.db.exec(`SELECT key, transaction_id FROM simplefin_seen`);
