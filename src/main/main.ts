@@ -2,7 +2,8 @@ import { app, BrowserWindow, ipcMain, dialog, Menu, MenuItem, shell } from 'elec
 import { autoUpdater } from 'electron-updater';
 import * as path from 'path';
 import * as fs from 'fs';
-import { initDatabase, saveDatabase, setDefaultDbPathResolver } from './database/schema';
+import initSqlJs from 'sql.js';
+import { initDatabase, saveDatabase, setDefaultDbPathResolver, setSqlLoader } from './database/schema';
 import {
   pinUserDataPath,
   getConfiguredDbPath,
@@ -22,6 +23,7 @@ import { createHandlers, Services } from './core/handlers';
 
 pinUserDataPath();
 setDefaultDbPathResolver(getEffectiveDbPath);
+setSqlLoader(() => initSqlJs());
 app.setName('sweeper');
 
 const REPO_URL = 'https://github.com/gerp93/Sweeper';

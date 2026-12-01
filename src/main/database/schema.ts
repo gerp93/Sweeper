@@ -1,4 +1,4 @@
-import initSqlJs, { Database } from 'sql.js';
+import type { Database, SqlJsStatic } from 'sql.js';
 import * as path from 'path';
 import * as fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
@@ -31,15 +31,22 @@ export function setAtomicSave(on: boolean): void {
   atomicSave = on;
 }
 
-// sql.js loads its WebAssembly from next to its own script. The server is one bundled file with no such
-// folder beside it, so it hands the wasm over here (src/server/sqlWasm.ts). Unset: sql.js finds it itself.
-let wasmBinary: Uint8Array | null = null;
-export function setSqlWasm(bytes: Uint8Array | null): void {
-  wasmBinary = bytes;
+// How to start sql.js (SQLite as WebAssembly). The desktop app passes its normal `import initSqlJs from 'sql.js'`
+// (main.ts); the headless server cannot bundle that script (it is one program with no node_modules beside it, and
+// bundling rewrites the script's own module checks), so it loads the script and the .wasm it carries as program
+// assets (src/server/sqlWasm.ts). This file itself never imports sql.js as a value, so the server bundle has none.
+export type SqlLoader = () => Promise<SqlJsStatic>;
+let sqlLoader: SqlLoader | null = null;
+export function setSqlLoader(loader: SqlLoader): void {
+  sqlLoader = loader;
+}
+export function loadSql(): Promise<SqlJsStatic> {
+  if (!sqlLoader) throw new Error('sql.js was not set up: call setSqlLoader() first.');
+  return sqlLoader();
 }
 
 export async function initDatabase(dbPath?: string): Promise<Database> {
-  const SQL = await initSqlJs(wasmBinary ? ({ wasmBinary } as never) : undefined);
+  const SQL = await loadSql();
   dbPath = dbPath ?? resolveDefault();
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 

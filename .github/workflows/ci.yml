@@ -1,0 +1,73 @@
+# Runs on every pull request and on main: types, tests, the server build and a real run of it, and the .deb build
+# (built and installed on the runner, nothing published). Releases are separate (auto-release.yml, cut-release.yml).
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build:renderer
+      - run: npm run build:server
+      # The built server, started as a real program: sign-in, the app API, a save and a backup.
+      - run: node scripts/smoke-test.js
+
+  node-deb:
+    uses: gerp93/KVG_Standards/.github/workflows/release-node-deb.yml@main
+    with:
+      version: v0.0.0
+      package_name: sweeper-server
+      command_name: sweeper-server
+      description: Sweeper server (spend tracker web page and SimpleFIN import; no desktop app needed)
+      build_command: npm ci --ignore-scripts && npm run build:renderer && npm run build:server
+      bundle: dist/server/sweeper-server.cjs
+      sea_assets: |
+        sql-wasm-js=dist/server/sql-wasm.js
+        sql-wasm=dist/server/sql-wasm.wasm
+      install_map: |
+        dist/renderer /usr/lib/sweeper-server/web
+        deploy/sweeper-server.service /usr/lib/systemd/system/sweeper-server.service
+        deploy/sweeper-server-backup.service /usr/lib/systemd/system/sweeper-server-backup.service
+        deploy/sweeper-server-backup.timer /usr/lib/systemd/system/sweeper-server-backup.timer
+        deploy/sweeper-server.env /etc/sweeper-server/server.env 0640
+      conffiles: /etc/sweeper-server/server.env
+      scripts_dir: deploy/debian
+      publish: false
+    permissions:
+      contents: read
+
+  # The single-executable program inside the .deb gets sql.js's script and WebAssembly from its own assets, which
+  # the plain bundle test above cannot cover: install the package that was just built and run the same smoke test.
+  deb-smoke:
+    needs: node-deb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build:renderer
+      - uses: actions/download-artifact@v4
+        with:
+          name: sweeper-server-deb
+          path: debs
+      - run: sudo apt-get install -y ./debs/*.deb
+      - run: node scripts/smoke-test.js --command sweeper-server

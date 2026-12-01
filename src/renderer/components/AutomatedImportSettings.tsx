@@ -128,15 +128,27 @@ export default function AutomatedImportSettings() {
     );
   }
 
+  // On a Sweeper server the connection comes from the box's secrets vault: nothing to paste or disconnect here.
+  const managed = status.credentialManagedByServer === true;
+
   return (
     <div className="card" style={{ marginBottom: 20 }}>
       <h2 style={{ fontSize: 15, marginTop: 0 }}>Automated import (SimpleFIN Bridge)</h2>
       <p className="text-muted" style={{ marginTop: -8, fontSize: 13 }}>
-        Pulls new bank transactions in every time Sweeper opens and then once a day while it stays open, using the
-        same import rules and account names as the CSV import. Manual import still works as a fallback.
+        {managed
+          ? 'The server pulls new bank transactions in on its own, once a day, using the same import rules and account names as the CSV import. Manual import still works as a fallback.'
+          : 'Pulls new bank transactions in every time Sweeper opens and then once a day while it stays open, using the same import rules and account names as the CSV import. Manual import still works as a fallback.'}
       </p>
 
-      {!status.connected && (
+      {!status.connected && managed && (
+        <p style={{ fontSize: 13 }}>
+          The server has no SimpleFIN connection yet. It reads the connection from the box's secrets vault (not from
+          this page), so there is no setup token to paste here. Once the vault provides it, this page shows it within a
+          minute.
+        </p>
+      )}
+
+      {!status.connected && !managed && (
         <>
           {!status.secureStorageAvailable && (
             <p className="amount-negative" style={{ fontSize: 13 }}>
@@ -181,7 +193,9 @@ export default function AutomatedImportSettings() {
                     ? 'Importing…'
                     : status.selectedAccountIds.length === 0
                       ? 'Connected. Choose an account below.'
-                      : 'Connected. Imports when Sweeper opens and every 24 hours while it is open.'}
+                      : managed
+                        ? 'Connected through the server. It imports by itself every 24 hours.'
+                        : 'Connected. Imports when Sweeper opens and every 24 hours while it is open.'}
                 </td>
               </tr>
               <tr>
@@ -191,7 +205,7 @@ export default function AutomatedImportSettings() {
               {status.nextSyncAt && (
                 <tr>
                   <td className="text-muted" style={{ paddingRight: 16 }}>Next automatic import</td>
-                  <td>{formatWhen(status.nextSyncAt)} (if Sweeper is open)</td>
+                  <td>{formatWhen(status.nextSyncAt)}{managed ? '' : ' (if Sweeper is open)'}</td>
                 </tr>
               )}
               {status.lastResult && (
@@ -272,9 +286,11 @@ export default function AutomatedImportSettings() {
             >
               {busy === 'sync' || status.syncing ? 'Importing…' : 'Sync now'}
             </button>
-            <button className="btn" onClick={handleDisconnect} disabled={busy !== null}>
-              Disconnect
-            </button>
+            {!managed && (
+              <button className="btn" onClick={handleDisconnect} disabled={busy !== null}>
+                Disconnect
+              </button>
+            )}
           </div>
           <p className="text-muted" style={{ fontSize: 12, marginTop: 10, marginBottom: 0 }}>
             SimpleFIN refreshes bank data about once a day and allows about 24 requests a day, so opening Sweeper again

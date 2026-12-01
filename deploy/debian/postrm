@@ -1,0 +1,33 @@
+#!/bin/sh
+# Sweeper server: `remove` keeps the data; `purge` deletes the database, the sign-in file and settings (and the
+# user), but NEVER the backups, which are in the folder the owner chose, outside the data folder. Re-runnable.
+set -e
+
+USER_NAME=sweeper-server
+DATA_DIR=/var/lib/sweeper-server
+
+case "$1" in
+  remove|purge|upgrade|disappear)
+    if [ -d /run/systemd/system ]; then
+      systemctl daemon-reload || true
+    fi
+    ;;
+esac
+
+case "$1" in
+  purge)
+    rm -rf -- "$DATA_DIR" || true
+    rmdir /etc/sweeper-server 2>/dev/null || true
+    if getent passwd "$USER_NAME" >/dev/null 2>&1; then
+      deluser --system --quiet "$USER_NAME" 2>/dev/null || userdel "$USER_NAME" 2>/dev/null || true
+    fi
+    ;;
+  remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+    ;;
+  *)
+    echo "postrm called with unknown argument '$1'" >&2
+    exit 1
+    ;;
+esac
+
+exit 0
