@@ -64,5 +64,33 @@ jobs:
     uses: gerp93/KVG_Standards/.github/workflows/release-electron.yml@main
     with:
       version: ${{ needs.tag.outputs.version }}
+      test_command: npm test
+    permissions:
+      contents: write
+
+  # The headless server (one self-contained program) as a .deb for the Holocron, from the same commit and tag.
+  # Inputs are the same in cut-release.yml and ci.yml (which builds it with publish: false on every pull request).
+  node-deb:
+    needs: [tag, release]
+    uses: gerp93/KVG_Standards/.github/workflows/release-node-deb.yml@main
+    with:
+      version: ${{ needs.tag.outputs.version }}
+      package_name: sweeper-server
+      command_name: sweeper-server
+      description: Sweeper server (spend tracker web page and SimpleFIN import; no desktop app needed)
+      build_command: npm ci --ignore-scripts && npm run build:renderer && npm run build:server
+      bundle: dist/server/sweeper-server.cjs
+      # sql.js's script and WebAssembly are embedded in the program (see src/server/sqlWasm.ts for why they are not bundled).
+      sea_assets: |
+        sql-wasm-js=dist/server/sql-wasm.js
+        sql-wasm=dist/server/sql-wasm.wasm
+      install_map: |
+        dist/renderer /usr/lib/sweeper-server/web
+        deploy/sweeper-server.service /usr/lib/systemd/system/sweeper-server.service
+        deploy/sweeper-server-backup.service /usr/lib/systemd/system/sweeper-server-backup.service
+        deploy/sweeper-server-backup.timer /usr/lib/systemd/system/sweeper-server-backup.timer
+        deploy/sweeper-server.env /etc/sweeper-server/server.env 0640
+      conffiles: /etc/sweeper-server/server.env
+      scripts_dir: deploy/debian
     permissions:
       contents: write

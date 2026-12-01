@@ -7,6 +7,7 @@ import CurrencyInput from '../components/CurrencyInput';
 import { todayIso, formatFileSize } from '../utils/format';
 import { useTheme } from '../context/ThemeContext';
 import { THEME_LABELS } from '../utils/themes';
+import { isWebMode } from '../utils/platform';
 
 const MONTH_NAMES = [
   'January',
@@ -71,7 +72,8 @@ export default function Settings() {
 
   useEffect(() => {
     load();
-    window.electronAPI.dbLocation.get().then(setDbLocation);
+    // The database lives on the server in web mode (the page, or the desktop window onto a server): no location to pick.
+    if (!isWebMode()) window.electronAPI.dbLocation.get().then(setDbLocation);
     window.electronAPI.app.getVersion().then(setAppVersion);
   }, []);
 
@@ -244,17 +246,23 @@ export default function Settings() {
       {activeTab === 'app' && (
         <>
           <div className="card" style={{ marginBottom: 20 }}>
-            <h2 style={{ fontSize: 15, marginTop: 0 }}>Updates</h2>
+            <h2 style={{ fontSize: 15, marginTop: 0 }}>{isWebMode() ? 'Server version' : 'Updates'}</h2>
             <p className="text-muted" style={{ marginTop: -8, fontSize: 13 }}>
-              {appVersion ? `You're running version ${appVersion}.` : 'Loading version…'}
+              {isWebMode()
+                ? appVersion
+                  ? `This page is served by Sweeper server ${appVersion}. The server is updated on the box, not from here.`
+                  : 'Loading version…'
+                : appVersion
+                  ? `You're running version ${appVersion}.`
+                  : 'Loading version…'}
             </p>
-            <button
+            {!isWebMode() && <button
               className="btn"
               disabled={updateStatus === 'checking' || updateStatus === 'unsupported'}
               onClick={handleCheckForUpdates}
             >
               {updateStatus === 'checking' ? 'Checking…' : 'Check for Updates'}
-            </button>
+            </button>}
             {updateStatus === 'not-available' && (
               <p className="text-muted" style={{ fontSize: 13, marginTop: 8, marginBottom: 0 }}>
                 You're up to date.
@@ -298,6 +306,7 @@ export default function Settings() {
             </div>
           </div>
 
+          {!isWebMode() && (
           <div className="card" style={{ marginBottom: 20 }}>
             <h2 style={{ fontSize: 15, marginTop: 0 }}>Database Location</h2>
             <p className="text-muted" style={{ marginTop: -8, fontSize: 13 }}>
@@ -336,6 +345,7 @@ export default function Settings() {
               </>
             )}
           </div>
+          )}
         </>
       )}
 

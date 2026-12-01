@@ -1,0 +1,10 @@
+[Unit]
+Description=Sweeper server: nightly database backup
+
+[Timer]
+# 03:20: after the vault's dump (03:15) and before the house snapshot (03:30) and the off-site run (04:30).
+OnCalendar=*-*-* 03:20:00
+Persistent=true
+
+[Install]
+WantedBy=timers.target

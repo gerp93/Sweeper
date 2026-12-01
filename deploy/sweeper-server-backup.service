@@ -1,0 +1,26 @@
+[Unit]
+Description=Sweeper server: one consistent, checked copy of the database
+Documentation=https://github.com/gerp93/Sweeper
+ConditionPathExists=/var/lib/sweeper-server/sweeper.db
+
+[Service]
+Type=oneshot
+User=sweeper-server
+Group=sweeper-server
+EnvironmentFile=-/etc/sweeper-server/server.env
+ExecStart=/usr/bin/sweeper-server backup
+MemoryMax=256M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+# It reads the data folder. The backup folder is the owner's choice (SWEEPER_SERVER_BACKUP_DIR in server.env) and is
+# made writable with a drop-in: sudo systemctl edit sweeper-server-backup   ->   [Service]  ReadWritePaths=/srv/bulk/sweeper-backups
+ReadOnlyPaths=/var/lib/sweeper-server
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+CapabilityBoundingSet=
+UMask=0077

@@ -1,0 +1,53 @@
+#!/bin/sh
+# Sweeper server: create the system user and data folder, register the units. Re-runnable; holds no app code.
+set -e
+
+USER_NAME=sweeper-server
+DATA_DIR=/var/lib/sweeper-server
+UNIT=sweeper-server.service
+
+case "$1" in
+  configure)
+    if ! getent passwd "$USER_NAME" >/dev/null 2>&1; then
+      if command -v adduser >/dev/null 2>&1; then
+        adduser --system --group --quiet --home "$DATA_DIR" --no-create-home --shell /usr/sbin/nologin \
+          --gecos "Sweeper server" "$USER_NAME"
+      else
+        useradd --system --user-group --home-dir "$DATA_DIR" --no-create-home --shell /usr/sbin/nologin "$USER_NAME"
+      fi
+    fi
+
+    install -d -o "$USER_NAME" -g "$USER_NAME" -m 0750 "$DATA_DIR"
+
+    # The settings file holds no secrets; let the service user read it so `set-password`, `check` and `backup` see the same settings.
+    if [ -f /etc/sweeper-server/server.env ]; then
+      chgrp "$USER_NAME" /etc/sweeper-server/server.env 2>/dev/null || true
+    fi
+
+    if [ -d /run/systemd/system ]; then
+      systemctl daemon-reload || true
+      if [ -z "$2" ]; then
+        # First install: enable it for boot but do not start it. Nobody can sign in until a password is set, and the
+        # SimpleFIN connection comes from the vault, which the owner sets up first. The backup timer is NOT enabled:
+        # it needs a backup folder (see /etc/sweeper-server/server.env).
+        systemctl enable "$UNIT" >/dev/null 2>&1 || true
+        echo "Sweeper server installed (not started)." >&2
+        echo "  1. Set the web password:   sudo -u $USER_NAME sweeper-server set-password" >&2
+        echo "  2. Start it:               sudo systemctl start $UNIT" >&2
+        echo "  3. Publish it to your tailnet only, on its own port (leaves https://<name>.<tailnet>.ts.net free): sudo tailscale serve --bg --https=8770 http://127.0.0.1:8770   (never tailscale funnel)" >&2
+        echo "  4. The SimpleFIN access URL comes from your secrets vault, not from this page: see /etc/sweeper-server/server.env" >&2
+      else
+        # Upgrade: pick up the new program if it was running; a stopped service stays stopped.
+        systemctl try-restart "$UNIT" || true
+      fi
+    fi
+    ;;
+  abort-upgrade|abort-remove|abort-deconfigure)
+    ;;
+  *)
+    echo "postinst called with unknown argument '$1'" >&2
+    exit 1
+    ;;
+esac
+
+exit 0

@@ -4,3 +4,9 @@ release/
 *.db
 .DS_Store
 dist-test/
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets.json

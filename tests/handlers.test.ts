@@ -7,7 +7,10 @@ import * as os from 'os';
 import * as path from 'path';
 import { createHandlers } from '../src/main/core/handlers';
 import { createServices } from '../src/main/core/services';
-import { initDatabase, saveDatabase, setAtomicSave } from '../src/main/database/schema';
+import initSqlJs from 'sql.js';
+import { initDatabase, saveDatabase, setAtomicSave, setSqlLoader } from '../src/main/database/schema';
+
+setSqlLoader(() => initSqlJs());
 import { AccessUrlKeeper, SimplefinStore } from '../src/main/simplefin/store';
 
 // Channels that only exist in the desktop app (main.ts registers them itself): they need Electron.
