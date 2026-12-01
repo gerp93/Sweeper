@@ -22,6 +22,8 @@ const DESKTOP_ONLY = new Set([
   'dbLocation:resetToDefault',
   'app:getVersion',
   'updates:check',
+  'mode:get',
+  'mode:openChooser',
 ]);
 
 const plainKeeper: AccessUrlKeeper = {

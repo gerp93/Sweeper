@@ -50,7 +50,7 @@ the app connection at SimpleFIN Bridge.
 Sweeper can also run headless on an always-on Debian or Ubuntu machine (the author's is a house server called the Holocron): **one
 instance holds all the data**, serves Sweeper's pages to a browser, a phone or the desktop app, and runs the SimpleFIN import on its
 own timer, so it no longer depends on a PC being on. **Nobody has to run a server**: the desktop app still works on its own, with its
-data on that computer, exactly as before.
+data on that computer, exactly as before (see "Local or server" below).
 
 It is built from the same code as the desktop app: the one list of what Sweeper can do (`src/main/core/handlers.ts`) is answered
 over Electron IPC by the desktop app and over HTTP by the server, and the page is the same page in both (`src/renderer/webApi.ts`
@@ -103,6 +103,15 @@ trust; it is financial data.
 
 **Upgrades:** `sudo apt install ./sweeper-server_<newer>.deb` restarts a running service and keeps the data and `server.env`. Removing
 the package keeps the data; `purge` deletes the database, the sign-in file and the settings, never the backups.
+
+### Local or server (the desktop app)
+
+The desktop app has two modes and **Local is the default and the only one that needs nothing**: data on this computer, the SimpleFIN
+connection encrypted with the operating system's secret store, no server. People who install only the desktop app never see the other
+mode unless they ask for it. In **Server** mode the app is only a window onto a Sweeper server: it opens the server's own page (sign in
+with the server's password), says so, and if the server cannot be reached shows a page saying so and tries again every 15 seconds; it
+never shows a local copy. Choose or change the mode under Settings, App Setup, Connection, or Help, Connection; an existing installation stays in
+Local mode, with its data untouched, and nothing is moved or copied when switching.
 
 ## Development
 

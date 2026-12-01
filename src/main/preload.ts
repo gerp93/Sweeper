@@ -159,6 +159,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     resetToDefault: () => ipcRenderer.invoke('dbLocation:resetToDefault'),
   },
 
+  // Local or server (appMode.ts). Only meaningful in the desktop app's own window; a page served by a server has no such API.
+  mode: {
+    get: () => ipcRenderer.invoke('mode:get'),
+    openChooser: () => ipcRenderer.invoke('mode:openChooser'),
+  },
+
   app: {
     getVersion: () => ipcRenderer.invoke('app:getVersion'),
   },
