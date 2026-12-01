@@ -49,8 +49,10 @@ jobs:
       conffiles: /etc/sweeper-server/server.env
       scripts_dir: deploy/debian
       publish: false
+    # The reusable workflow declares contents: write, and a caller may not grant less than a called workflow asks
+    # for (the run fails to start). publish is false, so nothing is written.
     permissions:
-      contents: read
+      contents: write
 
   # The single-executable program inside the .deb gets sql.js's script and WebAssembly from its own assets, which
   # the plain bundle test above cannot cover: install the package that was just built and run the same smoke test.
