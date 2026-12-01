@@ -6,6 +6,8 @@ import initSqlJs from 'sql.js';
 import { initDatabase, saveDatabase, setDefaultDbPathResolver, setSqlLoader } from './database/schema';
 import {
   pinUserDataPath,
+  readConfig,
+  writeConfig,
   getConfiguredDbPath,
   getEffectiveDbPath,
   getDefaultDbPath,
@@ -19,6 +21,18 @@ import { SimplefinStore } from './simplefin/store';
 import { osKeeper } from './simplefin/osKeeper';
 import { createServices } from './core/services';
 import { createHandlers, Services } from './core/handlers';
+import {
+  AppMode,
+  ServerUrlError,
+  StartupDecision,
+  chooserPage,
+  decideStartup,
+  parseHealth,
+  serverWindowTitle,
+  staysInWindow,
+  unreachablePage,
+  validateServerUrl,
+} from './appMode';
 
 
 pinUserDataPath();
@@ -60,6 +74,10 @@ if (!gotLock) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let chooserWindow: BrowserWindow | null = null;
+// How this run opened: Local (the default), a window onto a Sweeper server, or the one-time first-run choice.
+// See appMode.ts. Local is exactly how the app always worked.
+let startup: StartupDecision = { kind: 'local' };
 let db: Database | null = null;
 let services: Services;
 
@@ -101,6 +119,11 @@ function setupApplicationMenu(): void {
       {
         label: 'Report an Issue',
         click: () => shell.openExternal(ISSUES_URL),
+      },
+      { type: 'separator' as const },
+      {
+        label: startup.kind === 'server' ? `Connection (server: ${new URL(startup.serverUrl).host})…` : 'Connection (this computer)…',
+        click: () => showChooser(false),
       },
       { type: 'separator' as const },
       {
@@ -166,6 +189,9 @@ function attachContextMenu(win: BrowserWindow): void {
 }
 
 function createWindow() {
+  // Server mode and the first-run choice have their own windows; everything below is Local mode, unchanged.
+  if (startup.kind === 'server') return createServerWindow(startup.serverUrl);
+  if (startup.kind === 'ask') return showChooser(true);
   mainWindow = new BrowserWindow({
     width: 1300,
     height: 860,
@@ -192,6 +218,157 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+}
+
+// Server mode: the window is only a window onto the server's own page (the same page a browser or a phone shows),
+// not a second copy of the screens. It is remote content, so it gets no preload (this app's API stays out of its
+// reach) and a sandbox. Only pages of the server stay in the window; other links go to the browser.
+function createServerWindow(serverUrl: string): void {
+  mainWindow = new BrowserWindow({
+    width: 1300,
+    height: 860,
+    minWidth: 900,
+    minHeight: 600,
+    icon: path.join(__dirname, '../../../assets/icon.png'),
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    titleBarStyle: 'default',
+    backgroundColor: '#081d46',
+  });
+  const win = mainWindow;
+  attachContextMenu(win);
+
+  const openOutside = (url: string): void => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') void shell.openExternal(url);
+    } catch {
+      // not a web address: ignored
+    }
+  };
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openOutside(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url.startsWith('data:') || staysInWindow(url, serverUrl)) return;
+    event.preventDefault();
+    openOutside(url);
+  });
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
+    // -3 is a load that was replaced by another one (a redirect or a retry), not a failure.
+    if (!isMainFrame || errorCode === -3 || !validatedUrl.startsWith(serverUrl)) return;
+    void win.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(unreachablePage(serverUrl, errorDescription || 'The server did not answer.'))}`
+    );
+  });
+  // Say what this window is, whatever the server's page calls itself.
+  win.on('page-title-updated', (event) => {
+    event.preventDefault();
+    win.setTitle(serverWindowTitle(serverUrl));
+  });
+  win.setTitle(serverWindowTitle(serverUrl));
+  win.on('closed', () => {
+    mainWindow = null;
+  });
+  void win.loadURL(serverUrl).catch(() => undefined); // a failure is shown by the did-fail-load handler
+}
+
+// The small "where should Sweeper keep your data?" window: shown once on a brand-new installation, and from
+// Help, Connection (or Settings) whenever someone wants to change it. It can only choose; it has no other access.
+function showChooser(firstRun: boolean): void {
+  if (chooserWindow) {
+    chooserWindow.focus();
+    return;
+  }
+  const config = readConfig();
+  const state = {
+    mode: (startup.kind === 'server' ? 'server' : 'local') as AppMode,
+    serverUrl: startup.kind === 'server' ? startup.serverUrl : typeof config.serverUrl === 'string' ? config.serverUrl : '',
+    hasLocalData: fs.existsSync(getEffectiveDbPath()),
+    firstRun,
+  };
+  chooserWindow = new BrowserWindow({
+    width: 580,
+    height: 520,
+    resizable: false,
+    minimizable: false,
+    parent: !firstRun && mainWindow ? mainWindow : undefined,
+    modal: !firstRun && !!mainWindow,
+    icon: path.join(__dirname, '../../../assets/icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'chooserPreload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+    backgroundColor: '#081d46',
+    title: 'Sweeper',
+  });
+  chooserWindow.setMenuBarVisibility(false);
+  void chooserWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(chooserPage(state))}`);
+  chooserWindow.on('closed', () => {
+    chooserWindow = null;
+    // Closing the first-run window without choosing quits (nothing was decided); next launch asks again.
+    if (firstRun && !mainWindow && process.platform !== 'darwin') app.quit();
+  });
+}
+
+// "Local or server" IPC. The chooser window is the only one that calls mode:test and mode:choose.
+function registerModeHandlers(): void {
+  ipcMain.handle('mode:test', async (_event, rawUrl: string) => {
+    let serverUrl: string;
+    try {
+      serverUrl = validateServerUrl(String(rawUrl ?? ''));
+    } catch (err) {
+      return { error: err instanceof ServerUrlError ? err.message : 'That address cannot be used.' };
+    }
+    try {
+      // Only the server's /healthz, which holds no data: it proves the address is a Sweeper server and is reachable.
+      const res = await fetch(`${serverUrl}/healthz`, { signal: AbortSignal.timeout(8000), redirect: 'error' });
+      const version = res.ok ? parseHealth(await res.json().catch(() => null)) : null;
+      if (!version) return { error: "That address answered, but it doesn't look like a Sweeper server." };
+      return { version };
+    } catch {
+      return { error: "Can't reach that address. Check it, that the server is on, and that Tailscale is connected on this computer." };
+    }
+  });
+
+  ipcMain.handle('mode:choose', (_event, mode: string, rawUrl: string) => {
+    const config = readConfig();
+    let serverUrl = '';
+    if (mode === 'server') {
+      try {
+        serverUrl = validateServerUrl(String(rawUrl ?? ''));
+      } catch (err) {
+        return { error: err instanceof ServerUrlError ? err.message : 'That address cannot be used.' };
+      }
+      writeConfig({ ...config, mode: 'server', serverUrl });
+    } else if (mode === 'local') {
+      // Keeps serverUrl so switching back to a server later is one click. The data on this computer is untouched.
+      writeConfig({ ...config, mode: 'local' });
+    } else {
+      return { error: 'Choose either this computer or a server.' };
+    }
+    const unchanged =
+      (mode === 'local' && startup.kind === 'local') ||
+      (mode === 'server' && startup.kind === 'server' && startup.serverUrl === serverUrl);
+    if (unchanged) {
+      chooserWindow?.close();
+    } else {
+      // The two modes set the app up differently, so switching restarts it. Nothing is moved or copied.
+      if (db) saveDatabase(db);
+      app.relaunch();
+      app.exit();
+    }
+    return { ok: true };
+  });
+
+  // Settings (Local mode only) asks the app to open the same window.
+  ipcMain.handle('mode:get', () => ({ mode: startup.kind === 'server' ? 'server' : 'local' }));
+  ipcMain.handle('mode:openChooser', () => {
+    showChooser(false);
+    return { ok: true };
   });
 }
 
@@ -280,6 +457,22 @@ app.whenReady().then(async () => {
   // lock must never touch the database, even if 'ready' somehow still
   // fires for it before app.quit()/process.exit() take effect.
   if (!gotLock) return;
+
+  registerModeHandlers();
+  startup = decideStartup(readConfig(), fs.existsSync(getEffectiveDbPath()));
+
+  if (startup.kind !== 'local') {
+    // Server mode (a window onto the server) and the first-run choice need no database, no services and no
+    // SimpleFIN import: nothing on this computer is opened, read or changed.
+    setupApplicationMenu();
+    createWindow();
+    appInitialized = true;
+    if (startup.kind === 'server') setupAutoUpdater();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+    return;
+  }
 
   const configuredDbPath = getConfiguredDbPath();
   if (configuredDbPath && !fs.existsSync(configuredDbPath)) {

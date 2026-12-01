@@ -4,6 +4,9 @@ import { app } from 'electron';
 
 interface AppConfig {
   dbPath?: string;
+  // Local (the default) or Server: see appMode.ts. Absent on every installation that never chose.
+  mode?: 'local' | 'server';
+  serverUrl?: string;
 }
 
 // A local dev run (npm run dev) and a packaged/installed build must never
@@ -21,7 +24,7 @@ function getConfigPath(): string {
   return path.join(app.getPath('userData'), 'app-config.json');
 }
 
-function readConfig(): AppConfig {
+export function readConfig(): AppConfig {
   const configPath = getConfigPath();
   if (!fs.existsSync(configPath)) return {};
   try {
@@ -31,7 +34,7 @@ function readConfig(): AppConfig {
   }
 }
 
-function writeConfig(config: AppConfig): void {
+export function writeConfig(config: AppConfig): void {
   fs.writeFileSync(getConfigPath(), JSON.stringify(config, null, 2));
 }
 

@@ -307,6 +307,20 @@ export default function Settings() {
           </div>
 
           {!isWebMode() && (
+            <div className="card" style={{ marginBottom: 20 }}>
+              <h2 style={{ fontSize: 15, marginTop: 0 }}>Connection</h2>
+              <p className="text-muted" style={{ marginTop: -8, fontSize: 13 }}>
+                Sweeper is keeping your data on this computer. If you run a Sweeper server (for example on a home
+                server), this app can instead be a window onto it. Nothing is moved or copied when you switch, and you can
+                switch back.
+              </p>
+              <button className="btn" onClick={() => void window.electronAPI.mode.openChooser()}>
+                Use a Sweeper server instead…
+              </button>
+            </div>
+          )}
+
+          {!isWebMode() && (
           <div className="card" style={{ marginBottom: 20 }}>
             <h2 style={{ fontSize: 15, marginTop: 0 }}>Database Location</h2>
             <p className="text-muted" style={{ marginTop: -8, fontSize: 13 }}>
