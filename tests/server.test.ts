@@ -357,7 +357,7 @@ test('the web identity: icons are the right size, opaque, linked from the page a
     'name="apple-mobile-web-app-title" content="Sweeper"',
     'name="apple-mobile-web-app-status-bar-style"',
     'name="theme-color"',
-    'name="viewport" content="width=device-width, initial-scale=1"',
+    'name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"',
   ]) {
     assert.ok(html.includes(needle), needle);
   }

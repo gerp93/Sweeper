@@ -9,8 +9,10 @@ import {
 import { Account } from '../../shared/types/account';
 import CurrencyInput from '../components/CurrencyInput';
 import { formatCurrency, formatDate, todayIso } from '../utils/format';
+import { useIsMobile } from '../utils/useMediaQuery';
 import BalloonPayments from './BalloonPayments';
 import RecurringBills from './RecurringBills';
+import { AUTOFOCUS_FIRST_FIELD } from '../utils/useMediaQuery';
 
 const FREQUENCY_LABELS: Record<ProjectionFrequency, string> = {
   once: 'One-time',
@@ -29,13 +31,14 @@ type ProjectionsTab = 'income' | 'balloon' | 'recurring';
 // actual cash in the account, the point where you'd genuinely run out of money -- diverging
 // around a zero baseline. Bars below zero (a projected shortfall) use the same red token as
 // amount-negative everywhere else in the app; the first shortfall gets a marker.
-function ShortfallChart({ series }: { series: ProjectionSeriesPoint[] }) {
+function ShortfallChart({ series, compact }: { series: ProjectionSeriesPoint[]; compact: boolean }) {
   const height = 140;
   const paddingTop = 20;
   const paddingBottom = 36; // extra room so a negative-value label never collides with the month label below it
   const plotHeight = height - paddingTop - paddingBottom;
-  const barGap = 12;
-  const width = Math.max(320, series.length * 70);
+  // A phone shows all months across one screen width, so the bars sit closer together there.
+  const barGap = compact ? 6 : 12;
+  const width = compact ? 360 : Math.max(320, series.length * 70);
   const barWidth = (width - barGap * (series.length + 1)) / series.length;
 
   const values = series.map((p) => p.projectedSpendableBalance);
@@ -56,6 +59,9 @@ function ShortfallChart({ series }: { series: ProjectionSeriesPoint[] }) {
         const barHeight = Math.max(2, Math.abs(yFor(p.projectedSpendableBalance) - yZero));
         const negative = p.projectedSpendableBalance < 0;
         const isCallout = i === shortfallIndex || i === series.length - 1;
+        // Beside a screen edge a centered value would run off the chart, so it hangs inward from the bar instead.
+        const anchor = !compact ? 'middle' : i === series.length - 1 ? 'end' : i === 0 ? 'start' : 'middle';
+        const labelX = anchor === 'end' ? x + barWidth : anchor === 'start' ? x : x + barWidth / 2;
         return (
           <g key={p.asOf}>
             <rect
@@ -68,9 +74,9 @@ function ShortfallChart({ series }: { series: ProjectionSeriesPoint[] }) {
             />
             {isCallout && (
               <text
-                x={x + barWidth / 2}
+                x={labelX}
                 y={negative ? yTop + barHeight + 12 : yTop - 6}
-                textAnchor="middle"
+                textAnchor={anchor}
                 fontSize={10}
                 fontWeight={600}
                 fill={negative ? 'var(--color-accent-red)' : 'var(--color-text)'}
@@ -95,6 +101,7 @@ function ShortfallChart({ series }: { series: ProjectionSeriesPoint[] }) {
 export default function Projections() {
   const [searchParams] = useSearchParams();
   const initialTab = searchParams.get('tab');
+  const isMobile = useIsMobile();
   const [activeTab, setActiveTab] = useState<ProjectionsTab>(
     initialTab === 'balloon' ? 'balloon' : initialTab === 'recurring' ? 'recurring' : 'income'
   );
@@ -338,7 +345,7 @@ export default function Projections() {
         ) : (
           <>
             <div style={{ padding: '4px 16px 0' }}>
-              <ShortfallChart series={series} />
+              <ShortfallChart series={series} compact={isMobile} />
               {shortfallPoint ? (
                 <p className="amount-negative" style={{ fontSize: 13, fontWeight: 600, margin: '4px 0 0' }}>
                   ⚠ Projected to run short around {shortfallPoint.monthLabel} ({formatCurrency(shortfallPoint.projectedSpendableBalance)})
@@ -421,7 +428,7 @@ export default function Projections() {
               <tbody>
                 {series.map((point) => (
                   <tr key={point.asOf}>
-                    <td>{point.monthLabel}</td>
+                    <td className="cell-title">{point.monthLabel}</td>
                     <td style={{ textAlign: 'right' }}>{formatCurrency(point.incomeThisMonth)}</td>
                     <td style={{ textAlign: 'right' }}>{formatCurrency(point.obligationsDueThisMonth)}</td>
                     <td style={{ textAlign: 'right' }}>{formatCurrency(point.obligationsStillOutstanding)}</td>
@@ -504,7 +511,7 @@ export default function Projections() {
                           title="Include in projections"
                         />
                       </td>
-                      <td>{p.label}</td>
+                      <td className="cell-title">{p.label}</td>
                       <td style={{ textAlign: 'right' }}>{formatCurrency(p.amount)}</td>
                       <td>
                         {FREQUENCY_LABELS[p.frequency]}
@@ -545,7 +552,7 @@ export default function Projections() {
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="e.g. Paycheck"
-                autoFocus
+                autoFocus={AUTOFOCUS_FIRST_FIELD}
               />
             </div>
 

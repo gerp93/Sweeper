@@ -124,7 +124,7 @@ export default function CashTracker() {
             <tbody>
               {entries.map((e) => (
                 <tr key={e.id}>
-                  <td>{formatDate(e.date)}</td>
+                  <td className="cell-title">{formatDate(e.date)}</td>
                   <td style={{ textAlign: 'right' }} className={e.amount < 0 ? 'amount-negative' : undefined}>
                     {formatCurrency(e.amount)}
                   </td>

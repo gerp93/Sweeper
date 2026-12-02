@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Account } from '../../shared/types/account';
+import { AUTOFOCUS_FIRST_FIELD } from '../utils/useMediaQuery';
 
 interface Props {
   // Omitted when creating a new account.
@@ -24,7 +25,7 @@ export default function AccountForm({ account, onSave, onCancel }: Props) {
             onKeyDown={(e) => {
               if (e.key === 'Enter' && canSave) onSave(friendlyName.trim());
             }}
-            autoFocus
+            autoFocus={AUTOFOCUS_FIRST_FIELD}
           />
         </div>
         <div className="modal-actions">

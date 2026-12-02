@@ -213,7 +213,7 @@ export default function Accounts() {
                         style={{ cursor: 'pointer' }}
                         onClick={() => toggleExpanded(a.id)}
                       >
-                        <td>
+                        <td className="cell-title">
                           <span className="text-muted" style={{ display: 'inline-block', width: 14 }}>
                             {isExpanded ? '▾' : '▸'}
                           </span>

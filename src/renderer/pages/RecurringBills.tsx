@@ -5,6 +5,7 @@ import { Account } from '../../shared/types/account';
 import CurrencyInput from '../components/CurrencyInput';
 import { syncAutoDetectedBills, resetAutoDetection } from '../utils/autoDetectBills';
 import { formatCurrency, formatDate, todayIso } from '../utils/format';
+import { AUTOFOCUS_FIRST_FIELD } from '../utils/useMediaQuery';
 
 const FREQUENCY_LABELS: Record<ProjectionFrequency, string> = {
   once: 'One-time',
@@ -257,7 +258,7 @@ export default function RecurringBills() {
                   {/* No linked account (rare) falls back to the label so the row still has a
                       name -- but when an account is linked, that's the only identifier shown,
                       never both. */}
-                  <td>{accountName(b.accountId) ?? b.label}</td>
+                  <td className="cell-title">{accountName(b.accountId) ?? b.label}</td>
                   <td style={{ textAlign: 'right' }} className={b.amountMode === 'auto-average' ? 'text-muted' : undefined}>
                     {resolvedAmountDisplay(b)}
                   </td>
@@ -295,7 +296,7 @@ export default function RecurringBills() {
 
             <div className="field">
               <label>Label</label>
-              <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Xcel Energy" autoFocus />
+              <input value={label} onChange={(e) => setLabel(e.target.value)} placeholder="e.g. Xcel Energy" autoFocus={AUTOFOCUS_FIRST_FIELD} />
             </div>
 
             <div className="field">

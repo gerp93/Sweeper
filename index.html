@@ -2,7 +2,9 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- viewport-fit=cover lets the page use the whole screen on a notched phone; mobile.css keeps content out of the notch
+         and the home-indicator strip with env(safe-area-inset-*). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>Sweeper</title>
     <!-- Home-screen identity (public/, generated from assets/logo.png by scripts/generate-web-icons.js). The server
          serves these without signing in; only /api needs the session. -->

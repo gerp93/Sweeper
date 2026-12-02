@@ -11,7 +11,8 @@ import { IncomeProjection, IncomeProjectionOccurrence } from '../../shared/types
 import { syncAutoDetectedBills } from '../utils/autoDetectBills';
 import TransactionForm from '../components/TransactionForm';
 import MonthNavSidebar from '../components/MonthNavSidebar';
-import { useSetRightSidebar } from '../context/RightSidebarContext';
+import { useRightSidebarSheet, useSetRightSidebar } from '../context/RightSidebarContext';
+import { useIsMobile } from '../utils/useMediaQuery';
 import { reconciledThrough } from '../utils/reconciliation';
 import {
   formatCurrency,
@@ -92,6 +93,15 @@ const MEMO_INPUT_STYLE: CSSProperties = {
   fontSize: 13,
 };
 
+const SORT_OPTIONS: { value: string; label: string }[] = [
+  { value: 'date:desc', label: 'Date — newest first' },
+  { value: 'date:asc', label: 'Date — oldest first' },
+  { value: 'amount:desc', label: 'Amount — high to low' },
+  { value: 'amount:asc', label: 'Amount — low to high' },
+  { value: 'account:asc', label: 'Account — A to Z' },
+  { value: 'account:desc', label: 'Account — Z to A' },
+];
+
 interface SpendPoint {
   day: number;
   actual: number;
@@ -106,17 +116,21 @@ function SpendingBurnUpChart({
   points,
   todayDay,
   showProjected,
+  compact,
 }: {
   points: SpendPoint[];
   todayDay: number | null;
   showProjected: boolean;
+  // A phone: a line chart needs no more than a screen's width (a point per 18px would be wider than the phone and
+  // shrink the labels to nothing), so it is drawn at a fixed 360 and its text stays readable.
+  compact: boolean;
 }) {
   const height = 160;
   const paddingTop = 16;
   const paddingBottom = 22;
   const paddingX = 6;
   const plotHeight = height - paddingTop - paddingBottom;
-  const width = Math.max(360, points.length * 18);
+  const width = compact ? 360 : Math.max(360, points.length * 18);
   const plotWidth = width - paddingX * 2;
 
   const maxVal = Math.max(...points.map((p) => Math.max(p.actual, p.projected)), 1);
@@ -206,6 +220,9 @@ export default function Transactions() {
   const [eom, setEom] = useState<SpendableBalance | null>(null);
   const [balancesLoading, setBalancesLoading] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const isMobile = useIsMobile();
+  const [monthSheetOpen, setMonthSheetOpen] = useRightSidebarSheet();
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const [viewMode, setViewMode] = useState<ViewMode>('month');
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
@@ -261,12 +278,16 @@ export default function Transactions() {
       <MonthNavSidebar
         transactions={transactions}
         currentMonth={currentMonth}
-        onSelectMonth={setCurrentMonth}
-        collapsed={sidebarCollapsed}
+        onSelectMonth={(month) => {
+          setCurrentMonth(month);
+          setMonthSheetOpen(false);
+        }}
+        // The collapse button is a desktop idea; on a phone the rail is a sheet that is always shown whole.
+        collapsed={sidebarCollapsed && !isMobile}
         onToggleCollapsed={() => setSidebarCollapsed((c) => !c)}
       />
     ) : null,
-    sidebarCollapsed
+    sidebarCollapsed && !isMobile
   );
 
   async function load() {
@@ -618,6 +639,7 @@ export default function Transactions() {
   function renderMemoInput(tx: Transaction) {
     return (
       <input
+        className="memo-input"
         defaultValue={tx.memo ?? ''}
         onBlur={(e) => handleMemoBlur(tx, e.target.value)}
         placeholder="Add a note…"
@@ -755,20 +777,37 @@ export default function Transactions() {
           </button>
         </div>
         <button
-          className="btn btn-primary"
+          className="btn btn-primary add-tx-btn"
           style={{ marginBottom: 8 }}
+          aria-label="Add Transaction"
           onClick={() => {
             setEditing(null);
             setPrefill(null);
             setShowForm(true);
           }}
         >
-          + Add Transaction
+          {/* On a phone this is a round "+" button floating over the list; the words only show on a wide screen. */}
+          <span className="add-tx-plus">+</span>
+          <span className="add-tx-text"> Add Transaction</span>
         </button>
       </div>
 
       {viewMode === 'all' && (
-        <div className="filter-bar">
+        <button
+          className="btn filter-toggle mobile-only"
+          aria-expanded={filtersOpen}
+          onClick={() => setFiltersOpen((open) => !open)}
+        >
+          <span>
+            Filters
+            {hasActiveFilters ? ` (${Object.values(filters).filter((v) => v.trim() !== '').length} active)` : ''}
+          </span>
+          <span aria-hidden="true">{filtersOpen ? '▴' : '▾'}</span>
+        </button>
+      )}
+
+      {viewMode === 'all' && (
+        <div className={`filter-bar${filtersOpen ? '' : ' collapsed'}`}>
           <div className="filter-field">
             <label>Description</label>
             <input
@@ -836,6 +875,27 @@ export default function Transactions() {
         </div>
       )}
 
+      {/* The column headers (which sort the table on a desktop) are not shown on a phone, so sorting is a menu. */}
+      {viewMode === 'all' && (
+        <div className="field sort-select mobile-only">
+          <label>Sort by</label>
+          <select
+            value={`${sortKey}:${sortDir}`}
+            onChange={(e) => {
+              const [key, dir] = e.target.value.split(':');
+              setSortKey(key as SortKey);
+              setSortDir(dir as SortDir);
+            }}
+          >
+            {SORT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
+
       {loading ? (
         <div className="empty-state">Loading…</div>
       ) : viewMode === 'month' ? (
@@ -849,7 +909,13 @@ export default function Transactions() {
                 ‹ Prev
               </button>
               <div className="ledger-nav-title">
-                <div style={{ fontWeight: 600, fontSize: 16 }}>{monthLabel(currentMonth)}</div>
+                <div className="ledger-month-label" style={{ fontWeight: 600, fontSize: 16 }}>
+                  {monthLabel(currentMonth)}
+                </div>
+                {/* Phone only: the month navigator is a sheet, opened from here. */}
+                <button className="month-jump mobile-only" onClick={() => setMonthSheetOpen(!monthSheetOpen)}>
+                  {monthLabel(currentMonth)} <span aria-hidden="true">▾</span>
+                </button>
                 {!balancesLoading && isCurrentOrFutureMonth && projectedNetCashFlow !== null ? (
                   <div className={projectedNetCashFlow >= 0 ? 'amount-positive' : 'amount-negative'} style={{ fontSize: 13 }}>
                     Projected: {formatCurrency(projectedNetCashFlow)}
@@ -1062,7 +1128,12 @@ export default function Transactions() {
                 <h2 style={{ fontSize: 15, margin: 0 }}>Spending This Month</h2>
               </div>
               <div style={{ padding: '4px 16px 16px' }}>
-                <SpendingBurnUpChart points={spendingSeries} todayDay={todaySpendDay} showProjected={isCurrentOrFutureMonth} />
+                <SpendingBurnUpChart
+                  points={spendingSeries}
+                  todayDay={todaySpendDay}
+                  showProjected={isCurrentOrFutureMonth}
+                  compact={isMobile}
+                />
               </div>
             </div>
           )}
@@ -1081,7 +1152,7 @@ export default function Transactions() {
         )
       ) : (
         <div className="card" style={{ padding: 0 }}>
-          <table className="data-table">
+          <table className="data-table tx-table">
             <thead>
               <tr>
                 <th className="sortable-th" onClick={() => toggleSort('date')}>

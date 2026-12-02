@@ -578,7 +578,7 @@ export default function ImportTransactions() {
                 const hasCollision = collisionRowIndexes.has(idx);
                 return (
                   <tr key={idx} style={skippedByRule ? { opacity: 0.5 } : undefined}>
-                    <td>
+                    <td className="cell-check">
                       {!skippedByRule && (
                         <input
                           type="checkbox"
@@ -588,7 +588,7 @@ export default function ImportTransactions() {
                       )}
                     </td>
                     <td>{formatDate(row.date)}</td>
-                    <td>{row.description}</td>
+                    <td className="cell-title">{row.description}</td>
                     <td>
                       {skippedByRule ? (
                         '—'

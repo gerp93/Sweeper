@@ -166,7 +166,7 @@ export default function ReconciliationPage() {
             <tbody>
               {reconciliations.map((r) => (
                 <tr key={r.id}>
-                  <td>{formatDate(r.asOfDate)}</td>
+                  <td className="cell-title">{formatDate(r.asOfDate)}</td>
                   <td style={{ textAlign: 'right' }} className={r.bankBalance < 0 ? 'amount-negative' : undefined}>
                     {formatCurrency(r.bankBalance)}
                   </td>

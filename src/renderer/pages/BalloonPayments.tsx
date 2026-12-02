@@ -4,6 +4,7 @@ import { Account } from '../../shared/types/account';
 import { SpendableBalance } from '../../shared/types/balanceAnchor';
 import CurrencyInput from '../components/CurrencyInput';
 import { formatCurrency, formatDate, todayIso } from '../utils/format';
+import { AUTOFOCUS_FIRST_FIELD } from '../utils/useMediaQuery';
 
 function daysUntil(targetDate: string, today: string): number {
   const [ty, tm, td] = today.split('-').map(Number);
@@ -429,7 +430,7 @@ export default function BalloonPayments() {
                 return (
                   <Fragment key={o.id}>
                     <tr>
-                      <td>
+                      <td className="cell-check">
                         {hasMultipleLineItems && (
                           <button
                             className="btn-link"
@@ -440,7 +441,7 @@ export default function BalloonPayments() {
                           </button>
                         )}
                       </td>
-                      <td>
+                      <td className="cell-title">
                         {o.label}
                         {fulfilled && !overpaid && (
                           <span className="pill pill-included" style={{ marginLeft: 8 }}>
@@ -551,7 +552,7 @@ export default function BalloonPayments() {
                 value={label}
                 onChange={(e) => setLabel(e.target.value)}
                 placeholder="e.g. Best Buy promo balances"
-                autoFocus
+                autoFocus={AUTOFOCUS_FIRST_FIELD}
               />
             </div>
             <div className="field">
@@ -766,7 +767,7 @@ export default function BalloonPayments() {
             </p>
             <div className="field">
               <label>New Due Date</label>
-              <input type="date" value={cloneDate} onChange={(e) => setCloneDate(e.target.value)} autoFocus />
+              <input type="date" value={cloneDate} onChange={(e) => setCloneDate(e.target.value)} autoFocus={AUTOFOCUS_FIRST_FIELD} />
             </div>
             {cloneError && <p style={{ color: 'var(--color-accent-red)', fontSize: 13 }}>{cloneError}</p>}
             <div className="modal-actions">
