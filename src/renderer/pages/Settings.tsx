@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import AutomatedImportSettings from '../components/AutomatedImportSettings';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { BalanceAnchor } from '../../shared/types/balanceAnchor';
 import { HelocSettings } from '../../shared/types/helocSettings';
 import CurrencyInput from '../components/CurrencyInput';
@@ -24,18 +23,16 @@ const MONTH_NAMES = [
   'December',
 ];
 
-type SettingsTab = 'app' | 'data' | 'import';
+type SettingsTab = 'app' | 'data';
 
 export default function Settings() {
   const { currentTheme, setTheme, availableThemes } = useTheme();
   const [loading, setLoading] = useState(true);
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState<SettingsTab>(
-    requestedTab === 'import' || requestedTab === 'app' ? requestedTab : 'data'
-  );
+  const [activeTab, setActiveTab] = useState<SettingsTab>(requestedTab === 'app' ? 'app' : 'data');
   useEffect(() => {
-    if (requestedTab === 'import' || requestedTab === 'app' || requestedTab === 'data') setActiveTab(requestedTab);
+    if (requestedTab === 'app' || requestedTab === 'data') setActiveTab(requestedTab);
   }, [requestedTab]);
 
   const [dbLocation, setDbLocation] = useState<{
@@ -223,6 +220,9 @@ export default function Settings() {
     return years;
   }, [annualFeeAmount, annualFeeMonthDay, originationDate]);
 
+  // Automated Import used to be a tab here; it lives with the other ways of bringing transactions in, on Import.
+  if (requestedTab === 'import') return <Navigate to="/import?tab=automated" replace />;
+
   return (
     <div>
       <div className="page-header">
@@ -236,12 +236,7 @@ export default function Settings() {
         <button className={`tab-button${activeTab === 'app' ? ' active' : ''}`} onClick={() => setActiveTab('app')}>
           App Setup
         </button>
-        <button className={`tab-button${activeTab === 'import' ? ' active' : ''}`} onClick={() => setActiveTab('import')}>
-          Automated Import
-        </button>
       </div>
-
-      {activeTab === 'import' && <AutomatedImportSettings />}
 
       {activeTab === 'app' && (
         <>

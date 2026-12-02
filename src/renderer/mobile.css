@@ -12,7 +12,7 @@
  *   - dialogs are bottom sheets, controls are at least 44px tall, and inputs are 16px so iOS does not zoom in.
  */
 
-@media (max-width: 900px), (max-height: 500px) and (orientation: landscape) {
+@media (max-width: 900px), (max-height: 500px) and (orientation: landscape), (pointer: coarse) and (max-width: 1100px) {
   :root {
     --nav-h: 62px;
     --gutter: 14px;
@@ -723,7 +723,8 @@
     gap: 8px;
   }
 
-  .filter-range input {
+  .filter-range input,
+  .filter-range input[type='date'] {
     min-width: 0;
     flex: 1;
     width: 0;
@@ -850,8 +851,18 @@
     width: auto;
   }
 
+  /* An account's four buttons only appear once you open it: nine accounts x four buttons made the list a wall of
+     buttons. (The row is already tap-to-open; the arrow in front of the name shows that.) */
+  .data-table tr.expandable-row:not(.is-expanded) > td:not([data-label]) {
+    display: none;
+  }
+
+  /* The corner control (checkbox, expand arrow) must not sit on top of the card's title. */
+  .data-table tr:has(> td.cell-check) > td.cell-title {
+    padding-right: 40px;
+  }
+
   /* The row of buttons that ends a card: full width, wrapping, big enough to tap. */
-  .data-table td:not([data-label]) > div[style*='flex'],
   .ledger-actions {
     display: flex;
     flex-wrap: wrap;
@@ -859,8 +870,42 @@
     width: 100%;
   }
 
+  /* Account / rule buttons: they share the row and wrap whole, never mid-word. (The row sets display:flex inline,
+     so this works with flex rather than against it.) Exactly four of them (an account) sit two by two instead of
+     three and a lonely fourth on its own line. */
+  .data-table td:not([data-label]) > div[style*='flex'] {
+    flex-wrap: wrap;
+    gap: 8px;
+    width: 100%;
+  }
+
   .data-table td:not([data-label]) > div[style*='flex'] > .btn {
     flex: 1 1 auto;
+  }
+
+  .data-table td:not([data-label]) > div[style*='flex'] > .btn:nth-last-child(4),
+  .data-table td:not([data-label]) > div[style*='flex'] > .btn:nth-last-child(4) ~ .btn {
+    flex: 1 1 calc(50% - 8px);
+  }
+
+  /* The card breaks long words anywhere so a long name cannot push the page wide; a button label or a pill is
+     short and must stay whole. */
+  .btn,
+  .tab-button,
+  .mobile-nav a,
+  .mobile-nav button {
+    overflow-wrap: normal;
+    word-break: normal;
+    white-space: nowrap;
+  }
+
+  /* A pill can hold a longer phrase ("Skipped — rule: LNS ADV FRM"): it wraps at spaces, and breaks inside a word
+     only if that one word is wider than the line. */
+  .pill {
+    overflow-wrap: break-word;
+    word-break: normal;
+    white-space: normal;
+    max-width: 100%;
   }
 
   .ledger-actions .btn-link {
@@ -1339,6 +1384,12 @@
     padding: 8px 4px;
   }
 
+  /* A link-button in the middle of a sentence is part of the sentence. */
+  .card p .btn-link {
+    padding: 0;
+    font-size: inherit;
+  }
+
   /* The automated-import status grid (a bare two-column table, not a .data-table) stacks. */
   .card table:not(.data-table) {
     display: block;
@@ -1387,7 +1438,7 @@
 }
 
 /* ---- Narrow desktop windows and tablets in landscape: keep the desktop layout, give the page room ---- */
-@media (min-width: 901px) and (max-width: 1100px) {
+@media (min-width: 901px) and (max-width: 1100px) and (pointer: fine) {
   .sidebar {
     width: 184px;
     padding: 18px 8px;
@@ -1412,5 +1463,22 @@
   /* A wide table scrolls inside its card instead of pushing the whole page sideways. */
   .card {
     overflow-x: auto;
+  }
+
+  /* The ledger is tighter here: dates stay on one line and the row's links wrap instead of being cut off. */
+  .ledger th,
+  .ledger td {
+    padding-left: 6px;
+    padding-right: 6px;
+  }
+
+  .ledger td:first-child {
+    white-space: nowrap;
+  }
+
+  .ledger-actions {
+    flex-wrap: wrap;
+    white-space: normal;
+    gap: 4px 10px;
   }
 }

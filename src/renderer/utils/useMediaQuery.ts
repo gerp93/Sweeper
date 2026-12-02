@@ -3,9 +3,11 @@ import { useEffect, useState } from 'react';
 /**
  * The one definition of "phone-sized" for the code. It has to match the `@media` condition in mobile.css, which
  * cannot share a constant: a phone in portrait, a small tablet in portrait, or any device held in landscape with
- * very little height (a phone on its side, where a 220px sidebar would eat a third of the screen).
+ * very little height (a phone on its side, where a 220px sidebar would eat a third of the screen), or a touch
+ * screen up to 1100px (an iPad held either way, where two sidebars would leave the ledger about 600px).
  */
-export const MOBILE_QUERY = '(max-width: 900px), (max-height: 500px) and (orientation: landscape)';
+export const MOBILE_QUERY =
+  '(max-width: 900px), (max-height: 500px) and (orientation: landscape), (pointer: coarse) and (max-width: 1100px)';
 
 function matches(query: string): boolean {
   return typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(query).matches;

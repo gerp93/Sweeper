@@ -12,7 +12,7 @@ Instead of exporting a CSV, Sweeper can pull transactions straight from the bank
 [SimpleFIN Bridge](https://www.simplefin.org/) (a paid service that connects to the bank).
 
 1. In SimpleFIN Bridge, connect the bank and create a new app connection. Copy its **setup token**.
-2. In Sweeper, open **Settings > Automated Import**, paste the token and press **Connect**.
+2. In Sweeper, open **Import > Automated Import**, paste the token and press **Connect**.
    A setup token works once; if it was already used, make a new one.
 3. If the bank has more than one account, tick the ones to import.
 

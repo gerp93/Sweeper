@@ -1,5 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { AmountDateCollision, ParsedImportRow, findSameDayAmountCollisions, parseStatementCSV } from '../utils/csvParser';
 import { CreateTransactionInput, Transaction } from '../../shared/types/transaction';
 import { Obligation } from '../../shared/types/obligation';
@@ -7,6 +7,7 @@ import { Account } from '../../shared/types/account';
 import { RecurringBill, RecurringBillMatchCandidate } from '../../shared/types/recurringBill';
 import { formatCurrency, formatDate } from '../utils/format';
 import Rules from './Rules';
+import AutomatedImportSettings from '../components/AutomatedImportSettings';
 
 interface RowOverride {
   include: boolean;
@@ -46,7 +47,16 @@ export default function ImportTransactions() {
   const [pendingBillMatches, setPendingBillMatches] = useState<RecurringBillMatchCandidate[] | null>(null);
   const [billChoices, setBillChoices] = useState<Record<string, string>>({});
   const [confirmingBillTx, setConfirmingBillTx] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<'import' | 'rules'>('import');
+  type ImportTab = 'import' | 'rules' | 'automated';
+  const [searchParams] = useSearchParams();
+  const requestedTab = searchParams.get('tab');
+  const [activeTab, setActiveTab] = useState<ImportTab>(
+    requestedTab === 'rules' || requestedTab === 'automated' ? requestedTab : 'import'
+  );
+  // A link from elsewhere (the import notice at the top of every page) can ask for a tab while this page is open.
+  useEffect(() => {
+    if (requestedTab === 'rules' || requestedTab === 'automated' || requestedTab === 'import') setActiveTab(requestedTab);
+  }, [requestedTab]);
 
   async function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -340,10 +350,18 @@ export default function ImportTransactions() {
         >
           Rules
         </button>
+        <button
+          className={`tab-button${activeTab === 'automated' ? ' active' : ''}`}
+          onClick={() => setActiveTab('automated')}
+        >
+          Automated Import
+        </button>
       </div>
 
       {activeTab === 'rules' ? (
         <Rules />
+      ) : activeTab === 'automated' ? (
+        <AutomatedImportSettings />
       ) : (
         <>
       <div className="card">
@@ -357,7 +375,10 @@ export default function ImportTransactions() {
         </p>
         <p className="text-muted" style={{ fontSize: 13, marginBottom: 0 }}>
           To bring transactions in automatically every time Sweeper opens, set up{' '}
-          <Link to="/settings?tab=import">Automated Import in Settings</Link>.
+          <button className="btn-link" onClick={() => setActiveTab('automated')}>
+            Automated Import
+          </button>
+          .
         </p>
       </div>
 

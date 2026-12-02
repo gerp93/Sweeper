@@ -289,7 +289,7 @@ export class SimplefinSyncService {
       this.store.updateConnection({ accounts, selectedAccountIds: selected });
     }
     if (selected.length === 0) {
-      return failure(['Choose which account to import in Settings, Automated Import.']);
+      return failure(['Choose which account to import in Import, Automated Import.']);
     }
 
     const today = new Date().toISOString().slice(0, 10);
