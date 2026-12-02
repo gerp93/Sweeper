@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { CreateImportRuleInput, ImportRule, RuleField, RuleMatchType } from '../../shared/types/importRule';
+import { AUTOFOCUS_FIRST_FIELD } from '../utils/useMediaQuery';
 
 interface Props {
   rule?: ImportRule;
@@ -37,7 +38,7 @@ export default function RuleForm({ rule, onSave, onCancel }: Props) {
         </div>
         <div className="field">
           <label>Pattern</label>
-          <input value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="e.g. LNS ADV FRM" autoFocus />
+          <input value={pattern} onChange={(e) => setPattern(e.target.value)} placeholder="e.g. LNS ADV FRM" autoFocus={AUTOFOCUS_FIRST_FIELD} />
         </div>
         <div className="field" style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <input

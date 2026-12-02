@@ -157,6 +157,11 @@ declare global {
         set: (newPath: string) => Promise<{ success: boolean }>;
         resetToDefault: () => Promise<{ success: boolean }>;
       };
+      // Local or server. Only in the desktop app's own window (Local mode); a page served by a server has none.
+      mode: {
+        get: () => Promise<{ mode: 'local' | 'server' }>;
+        openChooser: () => Promise<{ ok: boolean }>;
+      };
       app: {
         getVersion: () => Promise<string>;
       };

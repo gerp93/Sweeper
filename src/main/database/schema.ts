@@ -1,15 +1,53 @@
-import initSqlJs, { Database } from 'sql.js';
+import type { Database, SqlJsStatic } from 'sql.js';
 import * as path from 'path';
 import * as fs from 'fs';
 import { v4 as uuidv4 } from 'uuid';
-import { getEffectiveDbPath } from '../dbLocation';
 
 let dbInstance: Database | null = null;
 let currentDbPath: string | null = null;
 
+// The database layer must not import Electron, so the headless server (src/server) can use it too.
+// The desktop app tells it where the default file is (main.ts); the server always passes a path.
+let defaultDbPath: (() => string) | null = null;
+export function setDefaultDbPathResolver(resolver: () => string): void {
+  defaultDbPath = resolver;
+}
+
+function resolveDefault(): string {
+  const resolved = defaultDbPath?.();
+  if (!resolved) throw new Error('No database path: pass one, or set a default with setDefaultDbPathResolver().');
+  return resolved;
+}
+
+function resolveDbPath(dbPath?: string): string {
+  return dbPath ?? currentDbPath ?? resolveDefault();
+}
+
+// The server turns this on: the file is replaced by a rename instead of being overwritten in place, so
+// whoever reads it (the backup command) always sees one complete save, never a half-written one. The
+// desktop app keeps its plain overwrite, exactly as before.
+let atomicSave = false;
+export function setAtomicSave(on: boolean): void {
+  atomicSave = on;
+}
+
+// How to start sql.js (SQLite as WebAssembly). The desktop app passes its normal `import initSqlJs from 'sql.js'`
+// (main.ts); the headless server cannot bundle that script (it is one program with no node_modules beside it, and
+// bundling rewrites the script's own module checks), so it loads the script and the .wasm it carries as program
+// assets (src/server/sqlWasm.ts). This file itself never imports sql.js as a value, so the server bundle has none.
+export type SqlLoader = () => Promise<SqlJsStatic>;
+let sqlLoader: SqlLoader | null = null;
+export function setSqlLoader(loader: SqlLoader): void {
+  sqlLoader = loader;
+}
+export function loadSql(): Promise<SqlJsStatic> {
+  if (!sqlLoader) throw new Error('sql.js was not set up: call setSqlLoader() first.');
+  return sqlLoader();
+}
+
 export async function initDatabase(dbPath?: string): Promise<Database> {
-  const SQL = await initSqlJs();
-  dbPath = dbPath ?? getEffectiveDbPath();
+  const SQL = await loadSql();
+  dbPath = dbPath ?? resolveDefault();
   fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
   let db: Database;
@@ -532,11 +570,15 @@ export async function initDatabase(dbPath?: string): Promise<Database> {
 }
 
 export function saveDatabase(db: Database, dbPath?: string): void {
-  if (!dbPath) {
-    dbPath = currentDbPath ?? getEffectiveDbPath();
-  }
+  dbPath = resolveDbPath(dbPath);
   const data = db.export();
-  fs.writeFileSync(dbPath, Buffer.from(data));
+  if (!atomicSave) {
+    fs.writeFileSync(dbPath, Buffer.from(data));
+    return;
+  }
+  const tmp = `${dbPath}.tmp`;
+  fs.writeFileSync(tmp, Buffer.from(data), { mode: 0o600 });
+  fs.renameSync(tmp, dbPath);
 }
 
 export function getDatabase(): Database | null {

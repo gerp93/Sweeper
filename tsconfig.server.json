@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.main.json",
+  "compilerOptions": { "noEmit": true, "rootDir": "src" },
+  "include": ["src/server/**/*", "src/main/**/*", "src/shared/**/*"],
+  "exclude": ["src/main/chooserPreload.ts", "src/main/main.ts", "src/main/preload.ts", "src/main/dbLocation.ts", "src/main/simplefin/osKeeper.ts"]
+}

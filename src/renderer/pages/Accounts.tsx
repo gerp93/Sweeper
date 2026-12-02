@@ -209,11 +209,11 @@ export default function Accounts() {
                         ref={(el) => {
                           rowRefs.current[a.id] = el;
                         }}
-                        className={a.id === highlightId ? 'row-highlight' : undefined}
+                        className={`expandable-row${isExpanded ? ' is-expanded' : ''}${a.id === highlightId ? ' row-highlight' : ''}`}
                         style={{ cursor: 'pointer' }}
                         onClick={() => toggleExpanded(a.id)}
                       >
-                        <td>
+                        <td className="cell-title">
                           <span className="text-muted" style={{ display: 'inline-block', width: 14 }}>
                             {isExpanded ? '▾' : '▸'}
                           </span>

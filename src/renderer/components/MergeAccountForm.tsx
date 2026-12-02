@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Account } from '../../shared/types/account';
+import { AUTOFOCUS_FIRST_FIELD } from '../utils/useMediaQuery';
 
 interface Props {
   account: Account;
@@ -24,7 +25,7 @@ export default function MergeAccountForm({ account, otherAccounts, onMerge, onCa
         </p>
         <div className="field">
           <label>Merge Into</label>
-          <select value={targetId} onChange={(e) => setTargetId(e.target.value)} autoFocus>
+          <select value={targetId} onChange={(e) => setTargetId(e.target.value)} autoFocus={AUTOFOCUS_FIRST_FIELD}>
             <option value="">Select an account…</option>
             {otherAccounts.map((a) => (
               <option key={a.id} value={a.id}>

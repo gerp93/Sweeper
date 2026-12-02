@@ -80,7 +80,7 @@ export default function Rules() {
                 <tr key={rule.id}>
                   <td style={{ textTransform: 'capitalize' }}>{rule.field}</td>
                   <td>{rule.matchType}</td>
-                  <td>
+                  <td className="cell-title">
                     <code>{rule.pattern}</code>
                   </td>
                   <td>

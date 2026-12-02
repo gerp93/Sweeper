@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router-dom';
-import AutomatedImportSettings from '../components/AutomatedImportSettings';
+import { Navigate, useSearchParams } from 'react-router-dom';
 import { BalanceAnchor } from '../../shared/types/balanceAnchor';
 import { HelocSettings } from '../../shared/types/helocSettings';
 import CurrencyInput from '../components/CurrencyInput';
 import { todayIso, formatFileSize } from '../utils/format';
 import { useTheme } from '../context/ThemeContext';
 import { THEME_LABELS } from '../utils/themes';
+import { isWebMode } from '../utils/platform';
 
 const MONTH_NAMES = [
   'January',
@@ -23,18 +23,16 @@ const MONTH_NAMES = [
   'December',
 ];
 
-type SettingsTab = 'app' | 'data' | 'import';
+type SettingsTab = 'app' | 'data';
 
 export default function Settings() {
   const { currentTheme, setTheme, availableThemes } = useTheme();
   const [loading, setLoading] = useState(true);
   const [searchParams] = useSearchParams();
   const requestedTab = searchParams.get('tab');
-  const [activeTab, setActiveTab] = useState<SettingsTab>(
-    requestedTab === 'import' || requestedTab === 'app' ? requestedTab : 'data'
-  );
+  const [activeTab, setActiveTab] = useState<SettingsTab>(requestedTab === 'app' ? 'app' : 'data');
   useEffect(() => {
-    if (requestedTab === 'import' || requestedTab === 'app' || requestedTab === 'data') setActiveTab(requestedTab);
+    if (requestedTab === 'app' || requestedTab === 'data') setActiveTab(requestedTab);
   }, [requestedTab]);
 
   const [dbLocation, setDbLocation] = useState<{
@@ -71,7 +69,8 @@ export default function Settings() {
 
   useEffect(() => {
     load();
-    window.electronAPI.dbLocation.get().then(setDbLocation);
+    // The database lives on the server in web mode (the page, or the desktop window onto a server): no location to pick.
+    if (!isWebMode()) window.electronAPI.dbLocation.get().then(setDbLocation);
     window.electronAPI.app.getVersion().then(setAppVersion);
   }, []);
 
@@ -221,6 +220,9 @@ export default function Settings() {
     return years;
   }, [annualFeeAmount, annualFeeMonthDay, originationDate]);
 
+  // Automated Import used to be a tab here; it lives with the other ways of bringing transactions in, on Import.
+  if (requestedTab === 'import') return <Navigate to="/import?tab=automated" replace />;
+
   return (
     <div>
       <div className="page-header">
@@ -234,27 +236,28 @@ export default function Settings() {
         <button className={`tab-button${activeTab === 'app' ? ' active' : ''}`} onClick={() => setActiveTab('app')}>
           App Setup
         </button>
-        <button className={`tab-button${activeTab === 'import' ? ' active' : ''}`} onClick={() => setActiveTab('import')}>
-          Automated Import
-        </button>
       </div>
-
-      {activeTab === 'import' && <AutomatedImportSettings />}
 
       {activeTab === 'app' && (
         <>
           <div className="card" style={{ marginBottom: 20 }}>
-            <h2 style={{ fontSize: 15, marginTop: 0 }}>Updates</h2>
+            <h2 style={{ fontSize: 15, marginTop: 0 }}>{isWebMode() ? 'Server version' : 'Updates'}</h2>
             <p className="text-muted" style={{ marginTop: -8, fontSize: 13 }}>
-              {appVersion ? `You're running version ${appVersion}.` : 'Loading version…'}
+              {isWebMode()
+                ? appVersion
+                  ? `This page is served by Sweeper server ${appVersion}. The server is updated on the box, not from here.`
+                  : 'Loading version…'
+                : appVersion
+                  ? `You're running version ${appVersion}.`
+                  : 'Loading version…'}
             </p>
-            <button
+            {!isWebMode() && <button
               className="btn"
               disabled={updateStatus === 'checking' || updateStatus === 'unsupported'}
               onClick={handleCheckForUpdates}
             >
               {updateStatus === 'checking' ? 'Checking…' : 'Check for Updates'}
-            </button>
+            </button>}
             {updateStatus === 'not-available' && (
               <p className="text-muted" style={{ fontSize: 13, marginTop: 8, marginBottom: 0 }}>
                 You're up to date.
@@ -298,6 +301,21 @@ export default function Settings() {
             </div>
           </div>
 
+          {!isWebMode() && (
+            <div className="card" style={{ marginBottom: 20 }}>
+              <h2 style={{ fontSize: 15, marginTop: 0 }}>Connection</h2>
+              <p className="text-muted" style={{ marginTop: -8, fontSize: 13 }}>
+                Sweeper is keeping your data on this computer. If you run a Sweeper server (for example on a home
+                server), this app can instead be a window onto it. Nothing is moved or copied when you switch, and you can
+                switch back.
+              </p>
+              <button className="btn" onClick={() => void window.electronAPI.mode.openChooser()}>
+                Use a Sweeper server instead…
+              </button>
+            </div>
+          )}
+
+          {!isWebMode() && (
           <div className="card" style={{ marginBottom: 20 }}>
             <h2 style={{ fontSize: 15, marginTop: 0 }}>Database Location</h2>
             <p className="text-muted" style={{ marginTop: -8, fontSize: 13 }}>
@@ -336,6 +354,7 @@ export default function Settings() {
               </>
             )}
           </div>
+          )}
         </>
       )}
 

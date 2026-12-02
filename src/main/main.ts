@@ -2,9 +2,12 @@ import { app, BrowserWindow, ipcMain, dialog, Menu, MenuItem, shell } from 'elec
 import { autoUpdater } from 'electron-updater';
 import * as path from 'path';
 import * as fs from 'fs';
-import { initDatabase, saveDatabase } from './database/schema';
+import initSqlJs from 'sql.js';
+import { initDatabase, saveDatabase, setDefaultDbPathResolver, setSqlLoader } from './database/schema';
 import {
   pinUserDataPath,
+  readConfig,
+  writeConfig,
   getConfiguredDbPath,
   getEffectiveDbPath,
   getDefaultDbPath,
@@ -13,39 +16,28 @@ import {
   resetToDefaultDbPath,
   getDbFileSizeBytes,
 } from './dbLocation';
-import { AccountService } from './database/accountService';
-import { AccountAliasService } from './database/accountAliasService';
-import { TransactionService } from './database/transactionService';
-import { ImportRuleService } from './database/importRuleService';
-import { ImportBatchService } from './database/importBatchService';
-import { BalanceAnchorService } from './database/balanceAnchorService';
-import { BalanceService } from './database/balanceService';
-import { HelocSettingsService } from './database/helocSettingsService';
-import { ReconciliationService } from './database/reconciliationService';
-import { CashEntryService } from './database/cashEntryService';
-import { ObligationService } from './database/obligationService';
-import { ProjectionService } from './database/projectionService';
-import { RecurringBillService } from './database/recurringBillService';
-import { CreateAccountInput, UpdateAccountInput } from '../shared/types/account';
-import { CreateTransactionInput, UpdateTransactionInput } from '../shared/types/transaction';
-import { CreateImportRuleInput, UpdateImportRuleInput } from '../shared/types/importRule';
-import { CreateImportBatchInput } from '../shared/types/importBatch';
-import { CreateBalanceAnchorInput } from '../shared/types/balanceAnchor';
-import { UpdateHelocSettingsInput } from '../shared/types/helocSettings';
-import { CreateReconciliationInput } from '../shared/types/reconciliation';
-import { CreateCashEntryInput } from '../shared/types/cashEntry';
-import {
-  CreateObligationInput,
-  UpdateObligationInput,
-  CreateObligationLineItemInput,
-  UpdateObligationLineItemInput,
-} from '../shared/types/obligation';
-import { CreateIncomeProjectionInput, UpdateIncomeProjectionInput, ProjectionScenarioOptions } from '../shared/types/projection';
-import { CreateRecurringBillInput, UpdateRecurringBillInput } from '../shared/types/recurringBill';
 import { Database } from 'sql.js';
-import { SimplefinSyncService } from './simplefin/syncService';
+import { SimplefinStore } from './simplefin/store';
+import { osKeeper } from './simplefin/osKeeper';
+import { createServices } from './core/services';
+import { createHandlers, Services } from './core/handlers';
+import {
+  AppMode,
+  ServerUrlError,
+  StartupDecision,
+  chooserPage,
+  decideStartup,
+  parseHealth,
+  serverWindowTitle,
+  staysInWindow,
+  unreachablePage,
+  validateServerUrl,
+} from './appMode';
+
 
 pinUserDataPath();
+setDefaultDbPathResolver(getEffectiveDbPath);
+setSqlLoader(() => initSqlJs());
 app.setName('sweeper');
 
 const REPO_URL = 'https://github.com/gerp93/Sweeper';
@@ -82,21 +74,12 @@ if (!gotLock) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let chooserWindow: BrowserWindow | null = null;
+// How this run opened: Local (the default), a window onto a Sweeper server, or the one-time first-run choice.
+// See appMode.ts. Local is exactly how the app always worked.
+let startup: StartupDecision = { kind: 'local' };
 let db: Database | null = null;
-let accountService: AccountService;
-let accountAliasService: AccountAliasService;
-let transactionService: TransactionService;
-let importRuleService: ImportRuleService;
-let importBatchService: ImportBatchService;
-let balanceAnchorService: BalanceAnchorService;
-let balanceService: BalanceService;
-let helocSettingsService: HelocSettingsService;
-let reconciliationService: ReconciliationService;
-let cashEntryService: CashEntryService;
-let obligationService: ObligationService;
-let projectionService: ProjectionService;
-let recurringBillService: RecurringBillService;
-let simplefinSyncService: SimplefinSyncService;
+let services: Services;
 
 // Replaces Electron's default File/Edit/Window/Help menu bar with a minimal
 // View + Help (plus the macOS app-name menu), per KVG_Standards'
@@ -136,6 +119,11 @@ function setupApplicationMenu(): void {
       {
         label: 'Report an Issue',
         click: () => shell.openExternal(ISSUES_URL),
+      },
+      { type: 'separator' as const },
+      {
+        label: startup.kind === 'server' ? `Connection (server: ${new URL(startup.serverUrl).host})…` : 'Connection (this computer)…',
+        click: () => showChooser(false),
       },
       { type: 'separator' as const },
       {
@@ -201,6 +189,9 @@ function attachContextMenu(win: BrowserWindow): void {
 }
 
 function createWindow() {
+  // Server mode and the first-run choice have their own windows; everything below is Local mode, unchanged.
+  if (startup.kind === 'server') return createServerWindow(startup.serverUrl);
+  if (startup.kind === 'ask') return showChooser(true);
   mainWindow = new BrowserWindow({
     width: 1300,
     height: 860,
@@ -227,6 +218,157 @@ function createWindow() {
 
   mainWindow.on('closed', () => {
     mainWindow = null;
+  });
+}
+
+// Server mode: the window is only a window onto the server's own page (the same page a browser or a phone shows),
+// not a second copy of the screens. It is remote content, so it gets no preload (this app's API stays out of its
+// reach) and a sandbox. Only pages of the server stay in the window; other links go to the browser.
+function createServerWindow(serverUrl: string): void {
+  mainWindow = new BrowserWindow({
+    width: 1300,
+    height: 860,
+    minWidth: 900,
+    minHeight: 600,
+    icon: path.join(__dirname, '../../../assets/icon.png'),
+    webPreferences: { nodeIntegration: false, contextIsolation: true, sandbox: true },
+    titleBarStyle: 'default',
+    backgroundColor: '#081d46',
+  });
+  const win = mainWindow;
+  attachContextMenu(win);
+
+  const openOutside = (url: string): void => {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') void shell.openExternal(url);
+    } catch {
+      // not a web address: ignored
+    }
+  };
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    openOutside(url);
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    if (url.startsWith('data:') || staysInWindow(url, serverUrl)) return;
+    event.preventDefault();
+    openOutside(url);
+  });
+  win.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedUrl, isMainFrame) => {
+    // -3 is a load that was replaced by another one (a redirect or a retry), not a failure.
+    if (!isMainFrame || errorCode === -3 || !validatedUrl.startsWith(serverUrl)) return;
+    void win.loadURL(
+      `data:text/html;charset=utf-8,${encodeURIComponent(unreachablePage(serverUrl, errorDescription || 'The server did not answer.'))}`
+    );
+  });
+  // Say what this window is, whatever the server's page calls itself.
+  win.on('page-title-updated', (event) => {
+    event.preventDefault();
+    win.setTitle(serverWindowTitle(serverUrl));
+  });
+  win.setTitle(serverWindowTitle(serverUrl));
+  win.on('closed', () => {
+    mainWindow = null;
+  });
+  void win.loadURL(serverUrl).catch(() => undefined); // a failure is shown by the did-fail-load handler
+}
+
+// The small "where should Sweeper keep your data?" window: shown once on a brand-new installation, and from
+// Help, Connection (or Settings) whenever someone wants to change it. It can only choose; it has no other access.
+function showChooser(firstRun: boolean): void {
+  if (chooserWindow) {
+    chooserWindow.focus();
+    return;
+  }
+  const config = readConfig();
+  const state = {
+    mode: (startup.kind === 'server' ? 'server' : 'local') as AppMode,
+    serverUrl: startup.kind === 'server' ? startup.serverUrl : typeof config.serverUrl === 'string' ? config.serverUrl : '',
+    hasLocalData: fs.existsSync(getEffectiveDbPath()),
+    firstRun,
+  };
+  chooserWindow = new BrowserWindow({
+    width: 580,
+    height: 520,
+    resizable: false,
+    minimizable: false,
+    parent: !firstRun && mainWindow ? mainWindow : undefined,
+    modal: !firstRun && !!mainWindow,
+    icon: path.join(__dirname, '../../../assets/icon.png'),
+    webPreferences: {
+      preload: path.join(__dirname, 'chooserPreload.js'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+    },
+    backgroundColor: '#081d46',
+    title: 'Sweeper',
+  });
+  chooserWindow.setMenuBarVisibility(false);
+  void chooserWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(chooserPage(state))}`);
+  chooserWindow.on('closed', () => {
+    chooserWindow = null;
+    // Closing the first-run window without choosing quits (nothing was decided); next launch asks again.
+    if (firstRun && !mainWindow && process.platform !== 'darwin') app.quit();
+  });
+}
+
+// "Local or server" IPC. The chooser window is the only one that calls mode:test and mode:choose.
+function registerModeHandlers(): void {
+  ipcMain.handle('mode:test', async (_event, rawUrl: string) => {
+    let serverUrl: string;
+    try {
+      serverUrl = validateServerUrl(String(rawUrl ?? ''));
+    } catch (err) {
+      return { error: err instanceof ServerUrlError ? err.message : 'That address cannot be used.' };
+    }
+    try {
+      // Only the server's /healthz, which holds no data: it proves the address is a Sweeper server and is reachable.
+      const res = await fetch(`${serverUrl}/healthz`, { signal: AbortSignal.timeout(8000), redirect: 'error' });
+      const version = res.ok ? parseHealth(await res.json().catch(() => null)) : null;
+      if (!version) return { error: "That address answered, but it doesn't look like a Sweeper server." };
+      return { version };
+    } catch {
+      return { error: "Can't reach that address. Check it, that the server is on, and that Tailscale is connected on this computer." };
+    }
+  });
+
+  ipcMain.handle('mode:choose', (_event, mode: string, rawUrl: string) => {
+    const config = readConfig();
+    let serverUrl = '';
+    if (mode === 'server') {
+      try {
+        serverUrl = validateServerUrl(String(rawUrl ?? ''));
+      } catch (err) {
+        return { error: err instanceof ServerUrlError ? err.message : 'That address cannot be used.' };
+      }
+      writeConfig({ ...config, mode: 'server', serverUrl });
+    } else if (mode === 'local') {
+      // Keeps serverUrl so switching back to a server later is one click. The data on this computer is untouched.
+      writeConfig({ ...config, mode: 'local' });
+    } else {
+      return { error: 'Choose either this computer or a server.' };
+    }
+    const unchanged =
+      (mode === 'local' && startup.kind === 'local') ||
+      (mode === 'server' && startup.kind === 'server' && startup.serverUrl === serverUrl);
+    if (unchanged) {
+      chooserWindow?.close();
+    } else {
+      // The two modes set the app up differently, so switching restarts it. Nothing is moved or copied.
+      if (db) saveDatabase(db);
+      app.relaunch();
+      app.exit();
+    }
+    return { ok: true };
+  });
+
+  // Settings (Local mode only) asks the app to open the same window.
+  ipcMain.handle('mode:get', () => ({ mode: startup.kind === 'server' ? 'server' : 'local' }));
+  ipcMain.handle('mode:openChooser', () => {
+    showChooser(false);
+    return { ok: true };
   });
 }
 
@@ -316,6 +458,22 @@ app.whenReady().then(async () => {
   // fires for it before app.quit()/process.exit() take effect.
   if (!gotLock) return;
 
+  registerModeHandlers();
+  startup = decideStartup(readConfig(), fs.existsSync(getEffectiveDbPath()));
+
+  if (startup.kind !== 'local') {
+    // Server mode (a window onto the server) and the first-run choice need no database, no services and no
+    // SimpleFIN import: nothing on this computer is opened, read or changed.
+    setupApplicationMenu();
+    createWindow();
+    appInitialized = true;
+    if (startup.kind === 'server') setupAutoUpdater();
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) createWindow();
+    });
+    return;
+  }
+
   const configuredDbPath = getConfiguredDbPath();
   if (configuredDbPath && !fs.existsSync(configuredDbPath)) {
     const result = await dialog.showMessageBox({
@@ -336,37 +494,10 @@ app.whenReady().then(async () => {
   }
 
   db = await initDatabase();
-  accountService = new AccountService(db);
-  accountAliasService = new AccountAliasService(db);
-  transactionService = new TransactionService(db);
-  importRuleService = new ImportRuleService(db);
-  importBatchService = new ImportBatchService(db);
-  balanceAnchorService = new BalanceAnchorService(db);
-  balanceService = new BalanceService(balanceAnchorService, transactionService);
-  helocSettingsService = new HelocSettingsService(db);
-  reconciliationService = new ReconciliationService(db, balanceService);
-  cashEntryService = new CashEntryService(db);
-  obligationService = new ObligationService(db);
-  recurringBillService = new RecurringBillService(db, transactionService);
-  projectionService = new ProjectionService(db, balanceService, obligationService, transactionService, recurringBillService);
-
-  importRuleService.seedDefaultRules();
-  simplefinSyncService = new SimplefinSyncService(
-    {
-      db,
-      accounts: accountService,
-      aliases: accountAliasService,
-      transactions: transactionService,
-      rules: importRuleService,
-      batches: importBatchService,
-      obligations: obligationService,
-      balances: balanceService,
-      reconciliations: reconciliationService,
-    },
-    (result) => {
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send('simplefin:syncFinished', result);
-    }
-  );
+  const simplefinStore = new SimplefinStore(path.join(app.getPath('userData'), 'simplefin.json'), osKeeper);
+  services = createServices(db, simplefinStore, (result) => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send('simplefin:syncFinished', result);
+  });
 
   registerIPCHandlers();
 
@@ -376,9 +507,9 @@ app.whenReady().then(async () => {
   // Automated import: pull new transactions once the window is up, so a slow or failed sync
   // never holds up startup. The result arrives as a 'simplefin:syncFinished' notice.
   mainWindow?.webContents.once('did-finish-load', () => {
-    void simplefinSyncService.syncOnLaunch();
+    void services.simplefinSyncService.syncOnLaunch();
   });
-  simplefinSyncService.startSchedule();
+  services.simplefinSyncService.startSchedule();
   setupAutoUpdater();
 
   app.on('activate', () => {
@@ -398,200 +529,11 @@ app.on('window-all-closed', () => {
 });
 
 function registerIPCHandlers() {
-  // Account handlers
-  ipcMain.handle('accounts:getAll', () => accountService.getAllAccounts());
-  ipcMain.handle('accounts:getById', (_, id: string) => accountService.getAccountById(id));
-  ipcMain.handle('accounts:create', (_, input: CreateAccountInput) => accountService.createAccount(input));
-  ipcMain.handle('accounts:update', (_, id: string, input: UpdateAccountInput) => accountService.updateAccount(id, input));
-  ipcMain.handle('accounts:delete', (_, id: string) => {
-    accountService.deleteAccount(id);
-    return { success: true };
-  });
-  ipcMain.handle('accounts:merge', (_, sourceId: string, targetId: string, memo?: string | null) =>
-    accountService.mergeAccounts(sourceId, targetId, memo)
-  );
-
-  // Account alias handlers
-  ipcMain.handle('accountAliases:getAll', () => accountAliasService.getAllAliases());
-  ipcMain.handle('accountAliases:getForAccount', (_, accountId: string) =>
-    accountAliasService.getAliasesForAccount(accountId)
-  );
-  ipcMain.handle('accountAliases:create', (_, accountId: string, rawName: string) =>
-    accountAliasService.createAlias(accountId, rawName)
-  );
-  ipcMain.handle('accountAliases:delete', (_, id: string) => {
-    accountAliasService.deleteAlias(id);
-    return { success: true };
-  });
-
-  // Transaction handlers
-  ipcMain.handle('transactions:getAll', () => transactionService.getAllTransactions());
-  ipcMain.handle('transactions:getById', (_, id: string) => transactionService.getTransactionById(id));
-  ipcMain.handle('transactions:create', (_, input: CreateTransactionInput) => transactionService.createTransaction(input));
-  ipcMain.handle('transactions:createBulk', (_, inputs: CreateTransactionInput[]) =>
-    transactionService.createTransactionsBulk(inputs)
-  );
-  ipcMain.handle('transactions:update', (_, id: string, input: UpdateTransactionInput) =>
-    transactionService.updateTransaction(id, input)
-  );
-  ipcMain.handle('transactions:delete', (_, id: string) => {
-    transactionService.deleteTransaction(id);
-    return { success: true };
-  });
-
-  // Import rule handlers
-  ipcMain.handle('importRules:getAll', () => importRuleService.getAllRules());
-  ipcMain.handle('importRules:getActive', () => importRuleService.getActiveRules());
-  ipcMain.handle('importRules:create', (_, input: CreateImportRuleInput) => importRuleService.createRule(input));
-  ipcMain.handle('importRules:update', (_, id: string, input: UpdateImportRuleInput) =>
-    importRuleService.updateRule(id, input)
-  );
-  ipcMain.handle('importRules:delete', (_, id: string) => {
-    importRuleService.deleteRule(id);
-    return { success: true };
-  });
-
-  // Import batch handlers
-  ipcMain.handle('importBatches:getAll', () => importBatchService.getAllBatches());
-  ipcMain.handle('importBatches:create', (_, input: CreateImportBatchInput) => importBatchService.createBatch(input));
-
-  // SimpleFIN automated import. The setup token goes in once; the access it is traded for
-  // never comes back out through IPC.
-  ipcMain.handle('simplefin:getStatus', () => simplefinSyncService.getStatus());
-  ipcMain.handle('simplefin:connect', (_, setupToken: string) => simplefinSyncService.connect(String(setupToken ?? '')));
-  ipcMain.handle('simplefin:setSelectedAccounts', (_, ids: string[]) =>
-    simplefinSyncService.setSelectedAccounts(Array.isArray(ids) ? ids.map(String) : [])
-  );
-  ipcMain.handle('simplefin:setReconcileAccount', (_, id: string | null) =>
-    simplefinSyncService.setReconcileAccount(typeof id === 'string' ? id : null)
-  );
-  ipcMain.handle('simplefin:syncNow', () => simplefinSyncService.sync());
-  ipcMain.handle('simplefin:disconnect', () => simplefinSyncService.disconnect());
-
-  // Balance anchor handlers
-  ipcMain.handle('balanceAnchors:getAll', () => balanceAnchorService.getAllAnchors());
-  ipcMain.handle('balanceAnchors:create', (_, input: CreateBalanceAnchorInput) => balanceAnchorService.createAnchor(input));
-  ipcMain.handle('balanceAnchors:delete', (_, id: string) => {
-    balanceAnchorService.deleteAnchor(id);
-    return { success: true };
-  });
-
-  // Balance handler
-  ipcMain.handle('balance:getSpendable', (_, asOf?: string) => balanceService.getSpendableBalance(asOf));
-
-  // HELOC settings handlers
-  ipcMain.handle('helocSettings:get', () => helocSettingsService.get());
-  ipcMain.handle('helocSettings:update', (_, input: UpdateHelocSettingsInput) => helocSettingsService.update(input));
-  ipcMain.handle('helocSettings:getFeeYears', () => helocSettingsService.getFeeYears());
-  ipcMain.handle('helocSettings:markFeeYear', (_, year: number) => {
-    helocSettingsService.markFeeYear(year);
-    return { success: true };
-  });
-  ipcMain.handle('helocSettings:unmarkFeeYear', (_, year: number) => {
-    helocSettingsService.unmarkFeeYear(year);
-    return { success: true };
-  });
-
-  // Reconciliation handlers
-  ipcMain.handle('reconciliations:getAll', () => reconciliationService.getAllReconciliations());
-  ipcMain.handle('reconciliations:create', (_, input: CreateReconciliationInput) =>
-    reconciliationService.createReconciliation(input)
-  );
-  ipcMain.handle('reconciliations:delete', (_, id: string) => {
-    reconciliationService.deleteReconciliation(id);
-    return { success: true };
-  });
-
-  // Cash tracker handlers
-  ipcMain.handle('cashEntries:getAll', () => cashEntryService.getAllEntries());
-  ipcMain.handle('cashEntries:create', (_, input: CreateCashEntryInput) => cashEntryService.createEntry(input));
-  ipcMain.handle('cashEntries:delete', (_, id: string) => {
-    cashEntryService.deleteEntry(id);
-    return { success: true };
-  });
-
-  // Obligation handlers
-  ipcMain.handle('obligations:getAll', () => obligationService.getAllObligations());
-  ipcMain.handle('obligations:getTotal', () => obligationService.getTotalObligated());
-  ipcMain.handle('obligations:create', (_, input: CreateObligationInput) => obligationService.createObligation(input));
-  ipcMain.handle('obligations:update', (_, id: string, input: UpdateObligationInput) =>
-    obligationService.updateObligation(id, input)
-  );
-  ipcMain.handle('obligations:delete', (_, id: string) => {
-    obligationService.deleteObligation(id);
-    return { success: true };
-  });
-  ipcMain.handle('obligations:clone', (_, id: string, newTargetDate: string | null) =>
-    obligationService.cloneObligation(id, newTargetDate)
-  );
-
-  // Obligation line item handlers
-  ipcMain.handle('obligationLineItems:create', (_, obligationId: string, input: CreateObligationLineItemInput) =>
-    obligationService.createLineItem(obligationId, input)
-  );
-  ipcMain.handle('obligationLineItems:update', (_, id: string, input: UpdateObligationLineItemInput) =>
-    obligationService.updateLineItem(id, input)
-  );
-  ipcMain.handle('obligationLineItems:delete', (_, id: string) => obligationService.deleteLineItem(id));
-  ipcMain.handle('obligationLineItems:move', (_, id: string, direction: 'up' | 'down') =>
-    obligationService.moveLineItem(id, direction)
-  );
-
-  // Projection handlers
-  ipcMain.handle('projections:getAll', () => projectionService.getAllProjections());
-  ipcMain.handle('projections:create', (_, input: CreateIncomeProjectionInput) =>
-    projectionService.createProjection(input)
-  );
-  ipcMain.handle('projections:update', (_, id: string, input: UpdateIncomeProjectionInput) =>
-    projectionService.updateProjection(id, input)
-  );
-  ipcMain.handle('projections:delete', (_, id: string) => {
-    projectionService.deleteProjection(id);
-    return { success: true };
-  });
-  ipcMain.handle(
-    'projections:getProjectedBalance',
-    (_, targetDate: string, excludedIds?: string[], options?: ProjectionScenarioOptions) =>
-      projectionService.getProjectedBalance(targetDate, excludedIds, options)
-  );
-  ipcMain.handle(
-    'projections:getSeries',
-    (_, months: number, excludedIds?: string[], options?: ProjectionScenarioOptions) =>
-      projectionService.getProjectionSeries(months, excludedIds, options)
-  );
-  ipcMain.handle(
-    'projections:getMonthlyIncomeOccurrences',
-    (_, monthStart: string, monthEnd: string, excludedIds?: string[]) =>
-      projectionService.getMonthlyIncomeOccurrences(monthStart, monthEnd, excludedIds)
-  );
-
-  // Recurring bill handlers
-  ipcMain.handle('recurringBills:getAll', () => recurringBillService.getAllBills());
-  ipcMain.handle('recurringBills:create', (_, input: CreateRecurringBillInput) =>
-    recurringBillService.createBill(input)
-  );
-  ipcMain.handle('recurringBills:update', (_, id: string, input: UpdateRecurringBillInput) =>
-    recurringBillService.updateBill(id, input)
-  );
-  ipcMain.handle('recurringBills:delete', (_, id: string) => {
-    recurringBillService.deleteBill(id);
-    return { success: true };
-  });
-  ipcMain.handle('recurringBills:getMonthlyOccurrences', (_, monthStart: string, monthEnd: string) =>
-    recurringBillService.getMonthlyBillOccurrences(monthStart, monthEnd)
-  );
-  ipcMain.handle('recurringBills:dismissOccurrence', (_, billId: string, expectedDate: string) => {
-    recurringBillService.dismissOccurrence(billId, expectedDate);
-    return { success: true };
-  });
-  ipcMain.handle('recurringBills:getExpectedTotal', (_, windowStart: string, windowEnd: string) =>
-    recurringBillService.getExpectedBillTotal(windowStart, windowEnd)
-  );
-  ipcMain.handle('recurringBills:findCandidateMatches', (_, transactionIds: string[]) =>
-    recurringBillService.findCandidateMatches(transactionIds)
-  );
-  ipcMain.handle('recurringBills:getAmountInfo', () => recurringBillService.getAmountInfo());
-  ipcMain.handle('recurringBills:getNextDueDates', () => recurringBillService.getNextDueDates());
+  // Everything the page can do that has nothing to do with Electron is defined once, in core/handlers.ts,
+  // and is also what the headless server answers over HTTP. Only the desktop-specific channels follow.
+  for (const [channel, handler] of Object.entries(createHandlers(services))) {
+    ipcMain.handle(channel, (_event, ...args: unknown[]) => handler(...args));
+  }
 
   // Database location handlers
   ipcMain.handle('dbLocation:get', () => ({

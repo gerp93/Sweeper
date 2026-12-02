@@ -4,6 +4,7 @@ import { CreateTransactionInput, Transaction } from '../../shared/types/transact
 import { Obligation } from '../../shared/types/obligation';
 import { RecurringBill } from '../../shared/types/recurringBill';
 import { todayIso, formatCurrency } from '../utils/format';
+import { AUTOFOCUS_FIRST_FIELD } from '../utils/useMediaQuery';
 
 interface Props {
   transaction?: Transaction;
@@ -80,7 +81,7 @@ export default function TransactionForm({
         </div>
         <div className="field">
           <label>Description</label>
-          <input value={description} onChange={(e) => setDescription(e.target.value)} autoFocus />
+          <input value={description} onChange={(e) => setDescription(e.target.value)} autoFocus={AUTOFOCUS_FIRST_FIELD} />
         </div>
         <div className="field">
           <label>Account</label>
