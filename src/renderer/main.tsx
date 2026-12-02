@@ -3,6 +3,8 @@ import ReactDOM from 'react-dom/client';
 import App from './App';
 import AuthGate from './components/AuthGate';
 import './index.css';
+// Last, so the phone layout wins over every rule above it.
+import './mobile.css';
 import { markWebMode } from './utils/platform';
 import { createWebApi } from './webApi';
 

@@ -715,3 +715,22 @@ body.bubblegum-theme textarea {
   border: 1px solid var(--color-primary-action-hover);
   border-radius: 6px;
 }
+
+/* Phone-only pieces (the top bar, the bottom tab bar and its sheets, mobile-only controls). They exist in the page
+   on every screen size and are shown by mobile.css, which carries everything that is specific to a phone. */
+.mobile-topbar,
+.mobile-nav,
+.more-sheet,
+.sheet-backdrop,
+.mobile-only {
+  display: none;
+}
+
+.memo-input {
+  width: 100%;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  font-size: 13px;
+}
