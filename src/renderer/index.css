@@ -188,8 +188,16 @@ table {
   letter-spacing: 0.03em;
 }
 
+/* A field never grows past its column: without min-width a number box or a dropdown with long options keeps its
+   own natural width and pokes out of the dialog. */
+.grid-2 > * {
+  min-width: 0;
+}
+
 .field input,
 .field select {
+  min-width: 0;
+  max-width: 100%;
   padding: 8px 10px;
   border: 1px solid var(--color-primary-action-hover);
   border-radius: 6px;

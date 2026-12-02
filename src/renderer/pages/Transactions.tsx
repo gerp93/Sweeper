@@ -13,6 +13,7 @@ import TransactionForm from '../components/TransactionForm';
 import MonthNavSidebar from '../components/MonthNavSidebar';
 import { useRightSidebarSheet, useSetRightSidebar } from '../context/RightSidebarContext';
 import { useIsMobile } from '../utils/useMediaQuery';
+import { LedgerItemModel, Marker, MobileLedgerList, SheetModel, TransactionSheet } from '../components/MobileLedger';
 import { reconciledThrough } from '../utils/reconciliation';
 import {
   formatCurrency,
@@ -45,6 +46,12 @@ function dueStatusText(expectedDate: string, overdue: boolean): string {
   return 'expected';
 }
 
+// "Wed, Dec 2": the heading a day's rows sit under in the phone's list.
+function dayHeading(iso: string): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+
 type ViewMode = 'month' | 'all';
 type SortKey = 'date' | 'account' | 'amount';
 type SortDir = 'asc' | 'desc';
@@ -53,6 +60,12 @@ type LedgerRow =
   | { kind: 'real'; tx: Transaction }
   | { kind: 'virtualBill'; occurrence: RecurringBillOccurrence }
   | { kind: 'virtualIncome'; occurrence: IncomeProjectionOccurrence };
+
+// What a tap on a row of the phone's list opened: a real transaction, or a pencilled-in bill / paycheck.
+type SheetTarget =
+  | { kind: 'real'; tx: Transaction; balance?: number }
+  | { kind: 'virtualBill'; occurrence: RecurringBillOccurrence; balance: number }
+  | { kind: 'virtualIncome'; occurrence: IncomeProjectionOccurrence; balance: number };
 
 interface PendingPrefill {
   date: string;
@@ -223,6 +236,7 @@ export default function Transactions() {
   const isMobile = useIsMobile();
   const [monthSheetOpen, setMonthSheetOpen] = useRightSidebarSheet();
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [sheetTarget, setSheetTarget] = useState<SheetTarget | null>(null);
 
   const [viewMode, setViewMode] = useState<ViewMode>('month');
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
@@ -636,6 +650,163 @@ export default function Transactions() {
       ? helocSettings.originalAmount - overallSpendable.balance
       : null;
 
+  function openAdd() {
+    setEditing(null);
+    setPrefill(null);
+    setShowForm(true);
+  }
+
+  // ---- The phone's list: one slim row per transaction, details and actions in a sheet ----
+  function txRowModel(tx: Transaction, opts: { balance?: number; showDate: boolean }): LedgerItemModel {
+    const account = accountName(tx.accountId);
+    const note = (tx.memo ?? '').trim();
+    return {
+      key: tx.id,
+      day: opts.showDate ? undefined : dayHeading(tx.date),
+      title: account === '—' ? tx.description : account,
+      subtitle: [opts.showDate ? formatDate(tx.date) : '', note].filter(Boolean).join(' · '),
+      amount: tx.amount,
+      balance: opts.balance,
+      tone: 'real',
+      reconciled: reconciledThrough(tx.date, reconciliations) !== null,
+      onOpen: () => setSheetTarget({ kind: 'real', tx, balance: opts.balance }),
+    };
+  }
+
+  const ledgerItems: LedgerItemModel[] = (isMobile ? ledgerRows : []).map((row) => {
+    if (row.kind === 'real') return txRowModel(row.tx, { balance: row.balance, showDate: false });
+    if (row.kind === 'virtualBill') {
+      const o = row.occurrence;
+      return {
+        key: `vb-${o.billId}-${o.expectedDate}`,
+        day: dayHeading(o.expectedDate),
+        title: o.billLabel,
+        subtitle: dueStatusText(o.expectedDate, o.status === 'overdue'),
+        amount: o.expectedAmount,
+        balance: row.balance,
+        tone: 'bill',
+        onOpen: () => setSheetTarget({ kind: 'virtualBill', occurrence: o, balance: row.balance }),
+      };
+    }
+    const o = row.occurrence;
+    return {
+      key: `vi-${o.projectionId}-${o.expectedDate}`,
+      day: dayHeading(o.expectedDate),
+      title: o.label,
+      subtitle: dueStatusText(o.expectedDate, false),
+      amount: o.expectedAmount,
+      balance: row.balance,
+      tone: 'income',
+      onOpen: () => setSheetTarget({ kind: 'virtualIncome', occurrence: o, balance: row.balance }),
+    };
+  });
+
+  function sheetModel(target: SheetTarget): SheetModel {
+    const close = () => setSheetTarget(null);
+    if (target.kind === 'real') {
+      const { tx, balance } = target;
+      const through = reconciledThrough(tx.date, reconciliations);
+      const account = accountName(tx.accountId);
+      const lines: SheetModel['lines'] = [];
+      if (tx.description && tx.description !== account && account !== '—') {
+        lines.push({ label: 'Description', value: tx.description });
+      }
+      if (tx.memo) lines.push({ label: 'Note', value: tx.memo });
+      if (balance != null) lines.push({ label: 'Balance after', value: formatCurrency(balance) });
+      lines.push({
+        label: 'Reconciled',
+        value: through ? `Through ${formatDate(through)}` : <span className="pill pill-unreconciled">Not yet</span>,
+      });
+      return {
+        title: account === '—' ? tx.description : account,
+        caption: formatDate(tx.date),
+        amount: tx.amount,
+        tone: 'real',
+        lines,
+        actions: [
+          {
+            label: 'Delete',
+            kind: 'danger',
+            onClick: () => {
+              close();
+              void handleDelete(tx.id);
+            },
+          },
+          {
+            label: 'Edit',
+            kind: 'primary',
+            onClick: () => {
+              close();
+              setEditing(tx);
+              setPrefill(null);
+              setShowForm(true);
+            },
+          },
+        ],
+      };
+    }
+    if (target.kind === 'virtualBill') {
+      const o = target.occurrence;
+      const bill = recurringBills.find((b) => b.id === o.billId);
+      return {
+        title: o.billLabel,
+        caption: `${dueStatusText(o.expectedDate, o.status === 'overdue')} · pencilled in`,
+        amount: o.expectedAmount,
+        tone: 'bill',
+        lines: [
+          { label: 'Expected', value: formatDate(o.expectedDate) },
+          ...(bill?.accountId && accountName(bill.accountId) !== o.billLabel
+            ? [{ label: 'Account', value: accountName(bill.accountId) }]
+            : []),
+          { label: 'Balance if it happens', value: formatCurrency(target.balance) },
+        ],
+        actions: [
+          {
+            label: 'Dismiss',
+            kind: 'plain',
+            onClick: () => {
+              close();
+              void dismissBillOccurrence(o);
+            },
+          },
+          {
+            label: 'Add real transaction',
+            kind: 'primary',
+            onClick: () => {
+              close();
+              addRealTransactionForBill(o);
+            },
+          },
+        ],
+      };
+    }
+    const o = target.occurrence;
+    const projection = incomeProjections.find((p) => p.id === o.projectionId);
+    return {
+      title: o.label,
+      caption: `${dueStatusText(o.expectedDate, false)} · pencilled in`,
+      amount: o.expectedAmount,
+      tone: 'income',
+      lines: [
+        { label: 'Expected', value: formatDate(o.expectedDate) },
+        ...(projection?.accountId && accountName(projection.accountId) !== o.label
+          ? [{ label: 'Account', value: accountName(projection.accountId) }]
+          : []),
+        { label: 'Balance if it happens', value: formatCurrency(target.balance) },
+      ],
+      actions: [
+        {
+          label: 'Add real transaction',
+          kind: 'primary',
+          onClick: () => {
+            close();
+            addRealTransactionForIncome(o);
+          },
+        },
+      ],
+    };
+  }
+
   function renderMemoInput(tx: Transaction) {
     return (
       <input
@@ -689,7 +860,7 @@ export default function Transactions() {
 
           {urgentBillOccurrences.length > 0 && (
             <div
-              className="card"
+              className="card urgent-card"
               style={{
                 marginTop: 20,
                 borderColor: 'var(--color-accent-red)',
@@ -710,20 +881,22 @@ export default function Transactions() {
                       <strong style={{ textTransform: 'uppercase' }}>
                         {dueStatusText(o.expectedDate, o.status === 'overdue')}
                       </strong>
-                      ) —{' '}
-                      <button className="btn-link" onClick={() => addRealTransactionForBill(o)}>
-                        + Add real transaction
-                      </button>{' '}
-                      <button className="btn-link" onClick={() => dismissBillOccurrence(o)}>
-                        Dismiss
-                      </button>
+                      ) <span className="urgent-dash">—</span>{' '}
+                      <span className="urgent-actions">
+                        <button className="btn-link" onClick={() => addRealTransactionForBill(o)}>
+                          + Add real transaction
+                        </button>{' '}
+                        <button className="btn-link" onClick={() => dismissBillOccurrence(o)}>
+                          Dismiss
+                        </button>
+                      </span>
                     </li>
                   ))}
               </ul>
             </div>
           )}
 
-          <div className="stat-row" style={{ marginTop: 20, marginBottom: 20 }}>
+          <div className="stat-row stat-strip" style={{ marginTop: 20, marginBottom: 20 }}>
             <div className="card">
               <div className="stat-label">Net Flow — {monthLabel(thisCalendarMonthKey)}</div>
               <div className={`stat-value ${netThisCalendarMonth >= 0 ? 'amount-positive' : 'amount-negative'}`}>
@@ -757,6 +930,7 @@ export default function Transactions() {
       )}
 
       <div
+        className="tx-toolbar"
         style={{
           display: 'flex',
           justifyContent: 'space-between',
@@ -777,33 +951,48 @@ export default function Transactions() {
           </button>
         </div>
         <button
-          className="btn btn-primary add-tx-btn"
+          className="btn btn-primary add-tx-btn desktop-only"
           style={{ marginBottom: 8 }}
           aria-label="Add Transaction"
-          onClick={() => {
-            setEditing(null);
-            setPrefill(null);
-            setShowForm(true);
-          }}
+          onClick={openAdd}
         >
-          {/* On a phone this is a round "+" button floating over the list; the words only show on a wide screen. */}
-          <span className="add-tx-plus">+</span>
-          <span className="add-tx-text"> Add Transaction</span>
+          + Add Transaction
         </button>
       </div>
 
+      {/* Phone only: one compact row of controls for the all-transactions list. The column headers that sort the
+          desktop table are not shown on a phone, so sorting is a menu here. */}
       {viewMode === 'all' && (
-        <button
-          className="btn filter-toggle mobile-only"
-          aria-expanded={filtersOpen}
-          onClick={() => setFiltersOpen((open) => !open)}
-        >
-          <span>
+        <div className="all-controls mobile-only">
+          <button
+            className={`btn compact${hasActiveFilters ? ' active' : ''}`}
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((open) => !open)}
+          >
             Filters
-            {hasActiveFilters ? ` (${Object.values(filters).filter((v) => v.trim() !== '').length} active)` : ''}
-          </span>
-          <span aria-hidden="true">{filtersOpen ? '▴' : '▾'}</span>
-        </button>
+            {hasActiveFilters ? ` · ${Object.values(filters).filter((v) => v.trim() !== '').length}` : ''}
+            <span aria-hidden="true">{filtersOpen ? ' ▴' : ' ▾'}</span>
+          </button>
+          <select
+            className="sort-select-compact"
+            aria-label="Sort by"
+            value={`${sortKey}:${sortDir}`}
+            onChange={(e) => {
+              const [key, dir] = e.target.value.split(':');
+              setSortKey(key as SortKey);
+              setSortDir(dir as SortDir);
+            }}
+          >
+            {SORT_OPTIONS.map((o) => (
+              <option key={o.value} value={o.value}>
+                {o.label}
+              </option>
+            ))}
+          </select>
+          <button className="btn btn-primary compact add-icon" aria-label="Add Transaction" onClick={openAdd}>
+            +
+          </button>
+        </div>
       )}
 
       {viewMode === 'all' && (
@@ -875,27 +1064,6 @@ export default function Transactions() {
         </div>
       )}
 
-      {/* The column headers (which sort the table on a desktop) are not shown on a phone, so sorting is a menu. */}
-      {viewMode === 'all' && (
-        <div className="field sort-select mobile-only">
-          <label>Sort by</label>
-          <select
-            value={`${sortKey}:${sortDir}`}
-            onChange={(e) => {
-              const [key, dir] = e.target.value.split(':');
-              setSortKey(key as SortKey);
-              setSortDir(dir as SortDir);
-            }}
-          >
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                {o.label}
-              </option>
-            ))}
-          </select>
-        </div>
-      )}
-
       {loading ? (
         <div className="empty-state">Loading…</div>
       ) : viewMode === 'month' ? (
@@ -904,9 +1072,9 @@ export default function Transactions() {
         ) : (
           <>
           <div className="card" style={{ padding: 0 }}>
-            <div className="ledger-nav">
-              <button className="btn" onClick={() => goToMonth(-1)}>
-                ‹ Prev
+            <div className="ledger-nav ledger-nav-top">
+              <button className="btn" onClick={() => goToMonth(-1)} aria-label="Previous month">
+                ‹ <span className="nav-word">Prev</span>
               </button>
               <div className="ledger-nav-title">
                 <div className="ledger-month-label" style={{ fontWeight: 600, fontSize: 16 }}>
@@ -929,8 +1097,11 @@ export default function Transactions() {
                   )
                 )}
               </div>
-              <button className="btn" onClick={() => goToMonth(1)}>
-                Next ›
+              <button className="btn" onClick={() => goToMonth(1)} aria-label="Next month">
+                <span className="nav-word">Next</span> ›
+              </button>
+              <button className="btn btn-primary compact add-icon mobile-only" aria-label="Add Transaction" onClick={openAdd}>
+                +
               </button>
             </div>
 
@@ -946,6 +1117,23 @@ export default function Transactions() {
                   Set starting balance in Settings
                 </Link>
               </div>
+            ) : isMobile ? (
+              <MobileLedgerList
+                items={ledgerItems}
+                empty="No transactions this month."
+                before={<Marker label="Beginning of month" value={bom ? formatCurrency(bom.balance) : null} negative={!!bom && bom.balance < 0} />}
+                after={
+                  isCurrentOrFutureMonth ? (
+                    <Marker
+                      label="End of month"
+                      value={projectedEomBalance !== null ? `Projected ${formatCurrency(projectedEomBalance)}` : null}
+                      negative={projectedEomBalance !== null && projectedEomBalance < 0}
+                    />
+                  ) : (
+                    <Marker label="End of month" value={eom ? formatCurrency(eom.balance) : null} negative={!!eom && eom.balance < 0} />
+                  )
+                }
+              />
             ) : (
               <table className="data-table ledger">
                 <thead>
@@ -1138,7 +1326,7 @@ export default function Transactions() {
             </div>
           )}
 
-          <div className="card" style={{ padding: 0, marginTop: 16 }}>
+          <div className="card ledger-end-nav" style={{ padding: 0, marginTop: 16 }}>
             <div className="ledger-nav" style={{ borderBottom: 'none' }}>
               <button className="btn" onClick={() => goToMonth(-1)}>
                 ‹ Prev
@@ -1152,6 +1340,12 @@ export default function Transactions() {
         )
       ) : (
         <div className="card" style={{ padding: 0 }}>
+          {isMobile ? (
+            <MobileLedgerList
+              items={pagedTransactions.map((tx) => txRowModel(tx, { showDate: true }))}
+              empty={transactions.length === 0 ? 'No transactions yet.' : 'No transactions match the current filters.'}
+            />
+          ) : (
           <table className="data-table tx-table">
             <thead>
               <tr>
@@ -1210,6 +1404,7 @@ export default function Transactions() {
               )}
             </tbody>
           </table>
+          )}
 
           <div className="pagination-bar">
             <div>
@@ -1244,6 +1439,8 @@ export default function Transactions() {
           </div>
         </div>
       )}
+
+      {isMobile && sheetTarget && <TransactionSheet model={sheetModel(sheetTarget)} onClose={() => setSheetTarget(null)} />}
 
       {showForm && (
         <TransactionForm

@@ -66,7 +66,7 @@ export default function SimplefinSyncBanner() {
     >
       <span>{text}</span>
       <div className="fee-banner-actions">
-        <button className="btn" onClick={() => navigate('/settings?tab=import')}>
+        <button className="btn" onClick={() => navigate('/import?tab=automated')}>
           Automated import settings
         </button>
         <button className="fee-banner-close" onClick={() => setDismissedAt(result.finishedAt)} title="Dismiss">
