@@ -1,6 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
-import { APP_VERSION, ConfigError, parseServerConfig, ServerConfig } from './config';
+import { APP_VERSION, ConfigError, applyEnvFile, parseServerConfig, ServerConfig } from './config';
 import { AuthStore } from './password';
 import { BackupError, runBackup } from './backup';
 import { DB_FILE, prepareDataDir, startServer } from './server';
@@ -267,6 +267,8 @@ export async function runCli(args: string[]): Promise<number> {
     return command ? 0 : 2;
   }
   try {
+    // Under systemd the settings file is already in the environment; run by hand it is read here, so `check` and `backup` agree with the service.
+    applyEnvFile();
     const config = parseServerConfig();
     switch (command) {
       case 'serve':

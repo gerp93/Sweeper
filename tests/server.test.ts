@@ -6,7 +6,7 @@ import * as fs from 'fs';
 import * as http from 'http';
 import * as os from 'os';
 import * as path from 'path';
-import { parseServerConfig, ServerConfig, ConfigError } from '../src/server/config';
+import { parseServerConfig, ServerConfig, ConfigError, applyEnvFile } from '../src/server/config';
 import { startServer, RunningServer } from '../src/server/server';
 import { AuthStore, validatePassword } from '../src/server/password';
 import { runBackup, BackupError } from '../src/server/backup';
@@ -367,4 +367,25 @@ test('the web identity: icons are the right size, opaque, linked from the page a
   const sizes = manifest.icons.map((i: { sizes: string; purpose?: string }) => `${i.sizes}${i.purpose ? ':' + i.purpose : ''}`);
   assert.deepEqual(sizes, ['192x192', '512x512', '512x512:maskable']);
   for (const icon of manifest.icons as { src: string }[]) assert.ok(fs.existsSync(path.join(root, 'public', icon.src)), icon.src);
+});
+
+test('a hand-run command reads the settings file the service uses, without overriding the real environment', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sweeper-env-test-'));
+  try {
+    const file = path.join(dir, 'server.env');
+    fs.writeFileSync(
+      file,
+      ['# comment', '', '#SWEEPER_SERVER_PORT=9999', 'SWEEPER_SERVER_BACKUP_DIR=/srv/bulk/sweeper-backups', 'SWEEPER_SERVER_BACKUP_KEEP_DAYS="30"', 'SWEEPER_SERVER_ALLOWED_LOGINS=a@example.test', 'not a setting'].join('\n')
+    );
+    const env: NodeJS.ProcessEnv = { SWEEPER_SERVER_ALLOWED_LOGINS: 'already@example.test' };
+    assert.equal(applyEnvFile(env, file), 2);
+    const config = parseServerConfig(env);
+    assert.equal(config.backupDir, path.normalize('/srv/bulk/sweeper-backups'));
+    assert.equal(config.backupKeepDays, 30);
+    assert.equal(config.port, 8770, 'a commented-out line stays a default');
+    assert.deepEqual(config.allowedLogins, ['already@example.test'], 'the real environment wins');
+    assert.equal(applyEnvFile({}, path.join(dir, 'missing.env')), 0, 'a missing file is fine');
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
