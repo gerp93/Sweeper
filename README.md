@@ -68,6 +68,11 @@ desktop app uses, so a database can move either way.
    `https://<box>.<tailnet>.ts.net:8770` and sign in.
 4. `sudo -u sweeper-server sweeper-server check` shows what is set up (no secrets or data).
 
+**Automatic deploys to the Holocron.** `.github/workflows/deploy-holocron.yml` installs each new release on the author's house server through its self-hosted
+GitHub runner (the reusable `deploy-holocron.yml` of `kvgenius/KVG_Standards`, type `deb`). It runs after a successful push-triggered **Auto Release** on `main` (a `workflow_run`,
+because the `.deb` exists only once the release has finished; a `release:` or tag trigger would be refused by the deploy's guard), restarts `sweeper-server.service` and requires
+`http://127.0.0.1:8770/healthz` to report the installed version. Releases made by hand (Cut Release) do not deploy; install those with `apt install` as above. It only works with a runner on that box.
+
 **Security.** This is bank data, so nothing is reachable without the password except the static page itself (no data), its home-screen
 icons and `/healthz` (up, and the version). The server listens on `127.0.0.1` only and refuses to start on any other address unless
 `SWEEPER_SERVER_ALLOW_NON_LOOPBACK=1` is set on purpose. The password is stored only as a salted scrypt hash in
