@@ -1,3 +1,4 @@
+import * as fs from 'fs';
 import * as net from 'net';
 import * as path from 'path';
 
@@ -113,4 +114,35 @@ export function parseServerConfig(env: NodeJS.ProcessEnv = process.env): ServerC
     ),
     accessUrlEnv: get('SWEEPER_SERVER_SIMPLEFIN_ACCESS_URL') ?? null,
   };
+}
+
+export const DEFAULT_ENV_FILE = '/etc/sweeper-server/server.env';
+
+/**
+ * Reads KEY=value lines (comments and blank lines ignored, one pair of quotes stripped) into `env` WITHOUT replacing
+ * anything already there. systemd loads the settings file for the service, but a person running `sweeper-server check`
+ * or `backup` by hand in a shell does not get it, and would see the defaults and a wrong answer. The same file, the same
+ * names: nothing new to configure. A missing or unreadable file is fine (the defaults apply).
+ */
+export function applyEnvFile(env: NodeJS.ProcessEnv = process.env, file: string = env.SWEEPER_SERVER_ENV_FILE?.trim() || DEFAULT_ENV_FILE): number {
+  let text: string;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch {
+    return 0;
+  }
+  let applied = 0;
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+    if (!match || env[match[1]] !== undefined) continue;
+    let value = match[2].trim();
+    if (value.length >= 2 && ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))) {
+      value = value.slice(1, -1);
+    }
+    env[match[1]] = value;
+    applied++;
+  }
+  return applied;
 }
