@@ -29,7 +29,7 @@ jobs:
       - run: node scripts/smoke-test.js
 
   node-deb:
-    uses: gerp93/KVG_Standards/.github/workflows/release-node-deb.yml@main
+    uses: kvgenius/KVG_Standards/.github/workflows/release-node-deb.yml@main
     with:
       version: v0.0.0
       package_name: sweeper-server
