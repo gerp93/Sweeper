@@ -1,4 +1,4 @@
-# Fires a release on every push to main — see gerp93/KVG_Standards'
+# Fires a release on every push to main — see kvgenius/KVG_Standards'
 # templates/auto-release.yml for the full rationale. Coexists with
 # cut-release.yml (manual, explicit version); this is the default,
 # always-on path.
@@ -41,7 +41,7 @@ jobs:
   release:
     needs: version
     if: ${{ needs.version.outputs.new_tag != '' }}
-    uses: gerp93/KVG_Standards/.github/workflows/release-electron.yml@main
+    uses: kvgenius/KVG_Standards/.github/workflows/release-electron.yml@main
     with:
       version: ${{ needs.version.outputs.new_tag }}
       test_command: npm test
@@ -53,7 +53,7 @@ jobs:
   node-deb:
     needs: [version, release]
     if: ${{ needs.version.outputs.new_tag != '' }}
-    uses: gerp93/KVG_Standards/.github/workflows/release-node-deb.yml@main
+    uses: kvgenius/KVG_Standards/.github/workflows/release-node-deb.yml@main
     with:
       version: ${{ needs.version.outputs.new_tag }}
       package_name: sweeper-server

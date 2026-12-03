@@ -1,5 +1,5 @@
 # Entry point for cutting a Sweeper release. Adapted from the template at
-# gerp93/KVG_Standards/templates/cut-release.yml — see that repo for why
+# kvgenius/KVG_Standards/templates/cut-release.yml — see that repo for why
 # this stays local (workflow_dispatch must live in the calling repo) while
 # the actual build/publish logic is centralized.
 
@@ -61,7 +61,7 @@ jobs:
 
   release:
     needs: tag
-    uses: gerp93/KVG_Standards/.github/workflows/release-electron.yml@main
+    uses: kvgenius/KVG_Standards/.github/workflows/release-electron.yml@main
     with:
       version: ${{ needs.tag.outputs.version }}
       test_command: npm test
@@ -72,7 +72,7 @@ jobs:
   # Inputs are the same in cut-release.yml and ci.yml (which builds it with publish: false on every pull request).
   node-deb:
     needs: [tag, release]
-    uses: gerp93/KVG_Standards/.github/workflows/release-node-deb.yml@main
+    uses: kvgenius/KVG_Standards/.github/workflows/release-node-deb.yml@main
     with:
       version: ${{ needs.tag.outputs.version }}
       package_name: sweeper-server
